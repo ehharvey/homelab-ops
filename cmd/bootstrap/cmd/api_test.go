@@ -40,6 +40,7 @@ func resetAPIFlags(t *testing.T) {
 	apiFlags.serverFingerprint = ""
 	apiFlags.pinsFile = ""
 	apiFlags.repin = false
+	apiFlags.url = ""
 	apiSeedOutput = ""
 	apiImageOutput = ""
 }

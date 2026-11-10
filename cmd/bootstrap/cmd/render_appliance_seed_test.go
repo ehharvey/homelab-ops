@@ -40,7 +40,7 @@ func applianceConfigDir(t *testing.T, dir string) string {
 	if err := os.WriteFile(filepath.Join(cfg, "operator-peers"), []byte("10.100.0.240=b3BlcmF0b3Itc2VlZC1wdWJsaWMta2V5LXRlc3QxMjM=\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg, "secrets", "wireguard.key"), []byte("key\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cfg, "secrets", "wireguard.key"), []byte("c2VjcmV0LXdpcmVndWFyZC1rZXktZm9yLXRlc3RzMDA=\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The operator cert the tunnel's TLS API requires (#397).

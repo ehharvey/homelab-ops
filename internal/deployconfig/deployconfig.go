@@ -18,9 +18,8 @@
 //	                    requires (#397); unset, client.crt alone
 //	operator-peers      WIREGUARD_OPERATOR_PEERS, one <addr>=<pubkey> per line
 //	secrets/            0700; every secret file, each 0600
-//	  wireguard.key     the operator-supplied WireGuard identity: read for
-//	                    the API's TLS key when the tunnel is off (#397);
-//	                    #197 will load it for the tunnel
+//	  wireguard.key     the web app's WireGuard identity (#197), wg genkey
+//	                    output; the API's TLS key is derived from it (#397)
 //
 // An environment variable overrides the same setting from the directory, and
 // one set to the empty string still overrides it: empty then means the
@@ -76,9 +75,12 @@ const (
 	OperatorCertsFile = "operator-certs.pem"
 	OperatorPeersFile = "operator-peers"
 	SecretsDir        = "secrets"
-	// WireGuardKeyFile is the operator-supplied WireGuard identity. Load
-	// reads it only when an API listener serves TLS with the tunnel off, for
-	// the TLS key (#397); #197 will load it for the tunnel too.
+	// WireGuardKeyFile is the web app's own WireGuard identity, operator
+	// supplied (#197, docs/Decisions.md §28). Load reads it whenever the
+	// tunnel is on (WIREGUARD_ENDPOINT set), or a host listener serves TLS
+	// without it: the API's TLS key is derived from it too (#397). It isn't
+	// in the encrypted store, because the tunnel and the TLS unlock route
+	// must come up while the store is locked.
 	WireGuardKeyFile = SecretsDir + "/wireguard.key"
 )
 
@@ -127,6 +129,12 @@ type Config struct {
 	WireGuardPort int
 	// OperatorPeers may call the API over the tunnel.
 	OperatorPeers []wireguard.OperatorPeer
+	// WireGuardKey is the web app's identity, read once from
+	// WireGuardKeyFile when WireGuardEndpoint is set or when HostOnlyTLS;
+	// zero otherwise. It is the one value the tunnel and the API's TLS key
+	// (#397) are both derived from, so the TLS key's fingerprint doesn't
+	// change with the tunnel, and nothing reads the file again.
+	WireGuardKey wireguard.PrivateKey
 
 	// APIHostListenAddr opts in to the host listener, which serves TLS and
 	// requires an operator cert (#397) unless APIHostPlainHTTP.
@@ -168,11 +176,6 @@ type Config struct {
 	// OPERATOR_CERTS_PATH, or CLIENT_CERT_PATH as its fallback; "" when
 	// none.
 	OperatorCertsFrom string
-	// WireGuardKey is the identity in secrets/wireguard.key, loaded only
-	// when HostOnlyTLS: the API's TLS key is derived from it (#397). With
-	// the tunnel on, the TLS key comes from the tunnel's own identity
-	// instead. Zero when not loaded.
-	WireGuardKey wireguard.PrivateKey
 
 	BaseImagePath   string
 	FlasherToolPath string
@@ -514,6 +517,9 @@ func (l *loader) validate() {
 	} else if len(c.OperatorPeers) > 0 {
 		l.fail("WIREGUARD_ENDPOINT", "required when operator peers are listed: they reach the API over the tunnel, which only runs when WIREGUARD_ENDPOINT is set (host:port, a DNS name recommended)")
 	}
+	if c.WireGuardEndpoint != "" {
+		l.wireGuardKey()
+	}
 	if c.APIHostListenAddr != "" {
 		if err := checkHostPort(c.APIHostListenAddr, true); err != nil {
 			l.fail("API_HOST_LISTEN_ADDR", "%q: %v", c.APIHostListenAddr, err)
@@ -627,6 +633,23 @@ func (l *loader) hostTLSIdentity() {
 		return
 	}
 	c.WireGuardKey = key
+}
+
+// wireGuardKey reads the tunnel's identity from WireGuardKeyFile. With the
+// tunnel on it is required: the web app never generates one (#197, the
+// break-glass cert's pattern, docs/Decisions.md §4), so a missing or
+// malformed file stops startup, naming it.
+func (l *loader) wireGuardKey() {
+	if l.cfg.Dir == "" {
+		l.fail(WireGuardKeyFile, "required with WIREGUARD_ENDPOINT set: the tunnel's identity is read from the deployment config directory's %s, and DEPLOYMENT_CONFIG_DIR is unset (generate it with `wg genkey`, mode 0600)", WireGuardKeyFile)
+		return
+	}
+	key, err := wireguard.ReadPrivateKeyFile(filepath.Join(l.cfg.Dir, WireGuardKeyFile))
+	if err != nil {
+		l.fail(WireGuardKeyFile, "required with WIREGUARD_ENDPOINT set, as `wg genkey` output (mode 0600): %v", err)
+		return
+	}
+	l.cfg.WireGuardKey = key
 }
 
 // checkHostPort accepts host:port with a numeric port; emptyHost allows

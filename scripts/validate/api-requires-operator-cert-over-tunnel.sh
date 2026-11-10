@@ -16,17 +16,23 @@
 #     CLI in the handshake, before any request;
 #   - a non-operator WireGuard peer (a node's key, from its seed) presenting
 #     the operator cert still gets the peer filter's 403;
-#   - after a restart (same container, so the store and the tunnel identity
-#     survive) the logged fingerprint is unchanged, and the pinned call
-#     still gets 200;
+#   - after a restart (same container, so the store file survives, and the
+#     identity is secrets/wireguard.key) the logged fingerprint is unchanged,
+#     the locked store refuses status (423), and once the pinned CLI unlocks
+#     it over TLS (#197) status gets 200;
 #   - on the host listener, with curl --cert/--key and --pinnedpubkey: no
 #     cert and the unlisted cert get 403, on an API route and an unknown one
 #     alike (the check wraps every route), the operator cert gets 200, a
 #     wrong pin is refused by curl, and plain HTTP gets no API answer;
 #   - host-only TLS (tunnel off): the TLS key is derived from
-#     secrets/wireguard.key, so the stack serves the operator cert and keeps
-#     its fingerprint across a restart; without that file startup fails
-#     naming it (operator decision on #397, 2026-11-10).
+#     secrets/wireguard.key, so the stack serves the operator cert (on the
+#     lock state, a route a locked store still serves) and keeps its
+#     fingerprint across a restart; without that file startup fails naming it
+#     (operator decision on #397, 2026-11-10).
+#
+# The store is locked after every start (#197): the tunnel stack is
+# initialized, and unlocked after its restart, by compose_store_init and
+# compose_store_unlock over the tunnel, presenting the cert and the pin.
 #
 # cmd/validate-tunnel-harness is used only to generate keypairs.
 #
@@ -67,7 +73,11 @@ OVERRIDE="$WORK_DIR/compose-override.yml"
 VALIDATE_COMPOSE_OVERRIDE="$OVERRIDE"
 # Host-only TLS: a deployment config directory holding only the identity.
 DEPLOY_DIR="$WORK_DIR/web"
-export CERT_DIR DEPLOY_DIR
+# The tunnel stack's deployment config directory: its identity (#197).
+TUNNEL_DEPLOY_DIR="$WORK_DIR/web-tunnel"
+# The store key compose_store_init generates (#197).
+STORE_KEY="$WORK_DIR/store.key"
+export CERT_DIR DEPLOY_DIR TUNNEL_DEPLOY_DIR
 
 INSTANCE=devnode0
 OPERATOR_ADDR=10.100.0.240
@@ -194,9 +204,12 @@ export OPERATOR_PUB
 echo
 echo "== 2. Bring up the stack: tunnel on, TLS host listener, two operator certs =="
 # The committed docker-compose.yml's API_HOST_LISTEN_ADDR=:8080 stays, and
-# blanking API_HOST_PLAIN_HTTP makes it TLS. STORE_PATH is a file in the
-# container's own filesystem, which `compose restart` keeps, so the tunnel
-# identity, and so the TLS key derived from it, survives the restart below.
+# blanking API_HOST_PLAIN_HTTP makes it TLS. The tunnel's identity, and so
+# the TLS key derived from it, is the deployment config directory's
+# secrets/wireguard.key (#197). STORE_PATH is a file in the container's own
+# filesystem, which `compose restart` keeps, so the restart below finds a
+# store to unlock.
+check "web app WireGuard identity written" compose_web_identity "$TUNNEL_DEPLOY_DIR"
 cat >"$OVERRIDE" <<EOF
 services:
   web:
@@ -204,7 +217,9 @@ services:
       - "127.0.0.1:8081:8081"
     volumes:
       - \${CERT_DIR}:/cert:ro
+      - \${TUNNEL_DEPLOY_DIR}:/etc/homelab-ops/web:ro
     environment:
+      - DEPLOYMENT_CONFIG_DIR=/etc/homelab-ops/web
       - API_HOST_PLAIN_HTTP=
       - STORE_PATH=/tmp/web.db
       - CLIENT_CERT_PATH=/cert/client.crt
@@ -227,6 +242,12 @@ APP_PUB=$(compose logs web 2>/dev/null | grep -oE 'wireguard public key [A-Za-z0
 check "web app logged its WireGuard public key" test -n "$APP_PUB"
 TLS_PIN=$(web_tls_fingerprint)
 check "web app logged its TLS server key fingerprint" test -n "$TLS_PIN"
+# tunnel_flags: the CLI's connection as the operator peer, with the first
+# operator cert and the pin, for the store helpers.
+tunnel_flags=(--private-key-file "$OPERATOR_KEY" --local-addr "$OPERATOR_ADDR"
+  --server-public-key "$APP_PUB" --endpoint "$WG_ENDPOINT"
+  --client-cert "$CERT_DIR/client.crt" --client-key "$CERT_DIR/client.key" --server-fingerprint "$TLS_PIN")
+compose_store_init "$STORE_KEY" "${tunnel_flags[@]}"
 
 echo
 echo "== 3. Over the tunnel: only a listed operator cert is served =="
@@ -267,7 +288,10 @@ fi
 wait_web_ready "$HEALTH" 40
 check_eq "the logged fingerprint is unchanged after the restart" "$TLS_PIN" "$(web_tls_fingerprint)"
 cli "$TLS_PIN" "$CERT_DIR" status
-expect_ok $? "after the restart, the pinned api status exits 0"
+expect_refused $? "after the restart, the locked store refuses api status (423)" "423"
+compose_store_unlock "$STORE_KEY" "${tunnel_flags[@]}"
+cli "$TLS_PIN" "$CERT_DIR" status
+expect_ok $? "after the restart and unlock, the pinned api status exits 0"
 
 echo
 echo "== 6. The host listener: TLS, operator cert required =="
@@ -321,9 +345,11 @@ if wait_fingerprint_logged 1 20; then
   host_pin=$(web_tls_fingerprint)
 fi
 check "host-only TLS: the web app logged its TLS key fingerprint" test -n "$host_pin"
-host_curl "$host_pin" "$CERT_DIR" /status
-check_eq "host-only TLS: the operator cert (CLIENT_CERT_PATH, the fallback) gets 200" 200 "$HOST_CODE"
-host_curl "$host_pin" "$CERT2_DIR" /status
+# The in-memory store is locked (no_store), so the cert is checked on the
+# lock state, which a locked web app serves; every other route would be 423.
+host_curl "$host_pin" "$CERT_DIR" /store/state
+check_eq "host-only TLS: the operator cert (CLIENT_CERT_PATH, the fallback) gets 200 on the lock state" 200 "$HOST_CODE"
+host_curl "$host_pin" "$CERT2_DIR" /store/state
 expect_host_403 "host-only TLS: the second device's cert, not listed now, gets 403"
 check "docker compose restart web succeeds" compose restart web
 wait_fingerprint_logged 2 40

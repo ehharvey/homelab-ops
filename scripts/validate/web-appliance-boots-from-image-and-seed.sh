@@ -24,9 +24,10 @@
 #      then runs for real, with the box's own Nix: it re-locks nixpkgs to the
 #      release branch's head and builds that system. After a reboot the box
 #      runs the upgraded generation, cloud-init stays off, the service comes
-#      back on its own, and a sync succeeds again. Once #197 lands, every
-#      reboot seals the store, so this step will need an `unlock` before the
-#      sync.
+#      back on its own, and a sync succeeds again. The pinned digest
+#      predates #197's sealed store, so there's no `init` or `unlock` here
+#      yet: CI publishes the web image only from main, so the bump to an
+#      image with #197, and the store checks, land together in #726.
 #   4. Second VM, with seed 2 (--no-secrets): the web service waits while
 #      secrets/ is absent; root logs in with the seed's SSH key; secrets/ is
 #      pushed in over scp, as docs/Deployment.md's runbook says; the service
@@ -547,8 +548,8 @@ check_wait "the incus agent answers after the reboot" 600 on "$VM_1" true
 check "it booted the generation nixos-upgrade built" on "$VM_1" bash -c \
   '[ "$(readlink -f /run/booted-system)" = "$(readlink -f /nix/var/nix/profiles/system)" ]'
 check_eq "cloud-init stays off once the seed is consumed" no "$(on "$VM_1" systemctl show -P ConditionResult cloud-init.service)"
-# Once #197 lands, the store is sealed here and needs `bootstrap api unlock`
-# before the sync below.
+# Once the pinned digest includes #197 (#726), the reboot seals the store
+# here and needs `bootstrap api unlock` before the sync below.
 check_wait "the compose service comes back on its own" 600 container_running "$VM_1"
 check_runs_pinned_digest "after the reboot it still runs from the pinned digest" "$VM_1"
 check_sync "after the reboot: a sync over the tunnel succeeds" "$VM_1" "$IP_1"
