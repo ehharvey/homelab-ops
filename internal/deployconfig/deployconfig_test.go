@@ -163,7 +163,7 @@ func TestLoadFileSettings(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			clearEnv(t)
-			files := map[string]string{WebEnvFile: "WIREGUARD_ENDPOINT=webapp.example.net:51820\n"}
+			files := map[string]string{WebEnvFile: "WIREGUARD_ENDPOINT=webapp.example.net:51820\n", WireGuardKeyFile: key('k')}
 			if tc.files {
 				files[ClientCertFile] = certPEM(t)
 				files[OperatorPeersFile] = peersFile
@@ -344,6 +344,7 @@ func TestLoadRefusesRetiredPortWithoutAListener(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			clearEnv(t)
+			configDir(t, map[string]string{WireGuardKeyFile: key('k')})
 			t.Setenv("CLIENT_CERT_PATH", writeFile(t, "client.crt", certPEM(t)))
 			t.Setenv("API_HOST_PLAIN_HTTP", "true")
 			t.Setenv("PORT", "8080")
@@ -476,10 +477,27 @@ func TestDeploymentDocListsEverySetting(t *testing.T) {
 	}
 }
 
-// The committed example directory loads as it stands.
+// The committed example directory loads once its identity is supplied, as
+// its README says. It holds no key itself: an example key would be a real
+// key anyone could read, so as committed it is refused, naming the file.
 func TestExampleWebappLoads(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("DEPLOYMENT_CONFIG_DIR", "../../examples/webapp")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), WireGuardKeyFile) {
+		t.Fatalf("examples/webapp as committed: Load = %v, want an error naming %s", err, WireGuardKeyFile)
+	}
+
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../examples/webapp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, SecretsDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, WireGuardKeyFile), []byte(key('k')+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEPLOYMENT_CONFIG_DIR", dir)
 	cfg := mustLoad(t)
 	if cfg.WireGuardEndpoint != "webapp.example.net:51820" || cfg.ConfigRepoURL == "" || cfg.SyncInterval != 5*time.Minute {
 		t.Errorf("examples/webapp loaded as %+v, want its web.env's settings", cfg)
@@ -504,6 +522,13 @@ func TestExampleWebappWithAnOperatorNeedsItsCert(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// README step 1, the identity the tunnel needs (#197).
+	if err := os.Mkdir(filepath.Join(dir, SecretsDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, WireGuardKeyFile), []byte(key('k')+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("DEPLOYMENT_CONFIG_DIR", dir)
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OPERATOR_CERTS_PATH") || !strings.Contains(err.Error(), "CLIENT_CERT_PATH") {
@@ -552,7 +577,8 @@ func TestLoadOperatorCerts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			clearEnv(t)
-			files := map[string]string{}
+			// The tunnel and a TLS host listener need the identity (#197).
+			files := map[string]string{WireGuardKeyFile: key('k')}
 			for k, v := range tc.files {
 				files[k] = v
 			}
@@ -584,8 +610,9 @@ func TestLoadOperatorCerts(t *testing.T) {
 
 // A host listener serving TLS with the tunnel off derives its TLS key from
 // secrets/wireguard.key, so the file is required, and read (operator
-// decision on #397, 2026-11-10). With the tunnel on, the tunnel's identity
-// is used instead, and with plain HTTP there is no TLS key at all.
+// decision on #397, 2026-11-10). With the tunnel on, the tunnel runs on the
+// same file (#197), so the TLS key is the same either way. With plain HTTP
+// and no tunnel there is no TLS key at all.
 func TestLoadHostOnlyTLSRequiresTheWireGuardKey(t *testing.T) {
 	validKey := key('k')
 	cases := []struct {
@@ -600,7 +627,8 @@ func TestLoadHostOnlyTLSRequiresTheWireGuardKey(t *testing.T) {
 		{name: "host TLS, key missing", env: map[string]string{"API_HOST_LISTEN_ADDR": ":8443"}, wantErr: []string{"secrets/wireguard.key: missing", "WIREGUARD_ENDPOINT unset"}},
 		{name: "host TLS, key malformed", env: map[string]string{"API_HOST_LISTEN_ADDR": ":8443"}, keyFile: ptr("not a key"), wantErr: []string{"secrets/wireguard.key: "}},
 		{name: "host TLS, no directory", env: map[string]string{"API_HOST_LISTEN_ADDR": ":8443"}, noDir: true, wantErr: []string{"secrets/wireguard.key: required", "DEPLOYMENT_CONFIG_DIR"}},
-		{name: "tunnel and host TLS: the tunnel's identity, file not needed", env: map[string]string{"API_HOST_LISTEN_ADDR": ":8443", "WIREGUARD_ENDPOINT": "h:1"}},
+		{name: "tunnel and host TLS, key present: the same file, loaded", env: map[string]string{"API_HOST_LISTEN_ADDR": ":8443", "WIREGUARD_ENDPOINT": "h:1"}, keyFile: &validKey, wantKey: true},
+		{name: "tunnel and host TLS, key missing: the tunnel's error", env: map[string]string{"API_HOST_LISTEN_ADDR": ":8443", "WIREGUARD_ENDPOINT": "h:1"}, wantErr: []string{"secrets/wireguard.key: required with WIREGUARD_ENDPOINT set"}},
 		{name: "plain host listener: no TLS key, file not needed", env: map[string]string{"API_HOST_LISTEN_ADDR": ":8080", "API_HOST_PLAIN_HTTP": "true"}},
 	}
 	for _, tc := range cases {
@@ -659,6 +687,46 @@ func TestLoadPlainHTTPOptIn(t *testing.T) {
 	mustLoad(t)
 }
 
+// With the tunnel on, its identity comes from secrets/wireguard.key (#197):
+// read once, and a missing or malformed file stops startup, naming it.
+func TestLoadReadsTheWireGuardKeyFile(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string // nil: no directory at all
+		want  string            // "" means Load succeeds
+	}{
+		{"the key file", map[string]string{WireGuardKeyFile: key('k') + "\n"}, ""},
+		{"no key file", map[string]string{WebEnvFile: ""}, "secrets/wireguard.key: required with WIREGUARD_ENDPOINT set"},
+		{"a malformed key", map[string]string{WireGuardKeyFile: "not a key"}, "secrets/wireguard.key: required with WIREGUARD_ENDPOINT set"},
+		{"no directory", nil, "secrets/wireguard.key: required with WIREGUARD_ENDPOINT set: the tunnel's identity is read from the deployment config directory's secrets/wireguard.key, and DEPLOYMENT_CONFIG_DIR is unset"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			if tc.files != nil {
+				configDir(t, tc.files)
+			}
+			t.Setenv("WIREGUARD_ENDPOINT", "webapp.example.net:51820")
+			cfg, err := Load()
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("Load: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("Load = %v, want an error containing %q", err, tc.want)
+			case tc.want == "" && cfg.WireGuardKey.Base64() != key('k'):
+				t.Errorf("WireGuardKey = %s, want the file's %s", cfg.WireGuardKey.Base64(), key('k'))
+			}
+		})
+	}
+
+	// With the tunnel off, the file isn't read, or required.
+	clearEnv(t)
+	configDir(t, map[string]string{WireGuardKeyFile: "not a key"})
+	if cfg := mustLoad(t); cfg.WireGuardKey != (Config{}).WireGuardKey {
+		t.Error("WireGuardKey set with the tunnel off")
+	}
+}
+
 func ptr(s string) *string { return &s }
 
 // LoadDir checks a directory for another host: its env stands in for that
@@ -669,6 +737,7 @@ func TestLoadDir(t *testing.T) {
 	// The process's environment must not leak in.
 	t.Setenv("WIREGUARD_PORT", "1")
 	dir := configDir(t, map[string]string{
+		WireGuardKeyFile: key('k'),
 		WebEnvFile: "WIREGUARD_ENDPOINT=web.example.net:51820\nSTORE_PATH=/from/web.env\n" +
 			"BASE_IMAGE_PATH=/on/the/host/base.img\n",
 	})
