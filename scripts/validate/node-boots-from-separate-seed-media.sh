@@ -191,12 +191,18 @@ check "fleet repo, binaries, cert and operator key pushed" bash -c "
   incus file push --project '$PROJECT' '$WEB_BIN' '$REMOTE:$WEBAPP_NAME/web' --mode=0755 &&
   incus file push --project '$PROJECT' '$BOOTSTRAP_BIN' '$REMOTE:$WEBAPP_NAME/bootstrap' --mode=0755 &&
   incus file push --project '$PROJECT' '$WORK_DIR/cert/client.crt' '$REMOTE:$WEBAPP_NAME/root/client.crt' &&
+  incus file push --project '$PROJECT' '$WORK_DIR/cert/client.key' '$REMOTE:$WEBAPP_NAME/root/client.key' --mode=0600 &&
   incus file push --project '$PROJECT' '$WORK_DIR/operator.key' '$REMOTE:$WEBAPP_NAME/root/operator.key' --mode=0600
 "
 
 echo "Starting the web app (WIREGUARD_ENDPOINT=$WEBAPP_IP:$WG_PORT, no BASE_IMAGE_PATH) ..."
+# The host listener, bound to the container's localhost, is plain HTTP by its
+# own second opt-in (API_HOST_PLAIN_HTTP, #397), so wget reaches it with no
+# operator cert. The tunnel API, which the CLI uses, serves TLS and requires
+# client.crt's cert.
 incus_exec_bg "$WORK_DIR/webapp.log" "$REMOTE:$WEBAPP_NAME" -- env \
   API_HOST_LISTEN_ADDR=127.0.0.1:8080 \
+  API_HOST_PLAIN_HTTP=true \
   STORE_PATH=/root/store.db \
   CLIENT_CERT_PATH=/root/client.crt \
   CONFIG_REPO_URL=/root/fleet.git \
@@ -208,23 +214,29 @@ incus_exec_bg "$WORK_DIR/webapp.log" "$REMOTE:$WEBAPP_NAME" -- env \
   /web
 
 APP_PUB=""
+TLS_PIN=""
 NODE_TUNNEL_IP=""
 for _ in $(seq 1 15); do
   APP_PUB=$(grep -oE 'wireguard public key [A-Za-z0-9+/=]+' "$WORK_DIR/webapp.log" 2>/dev/null | tail -1 | awk '{print $4}')
+  TLS_PIN=$(grep -oE 'TLS server key fingerprint sha256//[A-Za-z0-9+/=]+' "$WORK_DIR/webapp.log" 2>/dev/null | tail -1 | awk '{print $5}')
   NODE_TUNNEL_IP=$(webapp_exec wget -qO- http://127.0.0.1:8080/instances 2>/dev/null |
     jq -r '.[] | select(.Name == "node0") | .TunnelIP // empty' 2>/dev/null)
-  [ -n "$APP_PUB" ] && [ -n "$NODE_TUNNEL_IP" ] && break
+  [ -n "$APP_PUB" ] && [ -n "$TLS_PIN" ] && [ -n "$NODE_TUNNEL_IP" ] && break
   sleep 2
 done
 check "web app logged its WireGuard public key" test -n "$APP_PUB"
+check "web app logged its TLS server key fingerprint" test -n "$TLS_PIN"
 check "web app synced and assigned node0 a tunnel address" test -n "$NODE_TUNNEL_IP"
 
 # cli <verb> [args...] — `bootstrap api` as the operator peer, inside the web
-# app's container (the tunnel endpoint is local there). Its stdout and stderr
-# land in $WORK_DIR/cli.out and cli.err.
+# app's container (the tunnel endpoint is local there), presenting the
+# operator cert and pinning the web app's TLS key from its startup log (#397:
+# with no terminal, an unpinned key is refused). Its stdout and stderr land in
+# $WORK_DIR/cli.out and cli.err.
 cli() {
   webapp_exec /bootstrap api "$@" --private-key-file /root/operator.key --local-addr "$OPERATOR_ADDR" \
     --server-public-key "$APP_PUB" --endpoint "127.0.0.1:$WG_PORT" \
+    --client-cert /root/client.crt --client-key /root/client.key --server-fingerprint "$TLS_PIN" \
     >"$WORK_DIR/cli.out" 2>"$WORK_DIR/cli.err"
 }
 

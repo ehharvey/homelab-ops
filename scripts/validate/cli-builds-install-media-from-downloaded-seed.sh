@@ -70,12 +70,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# cli <verb> [args...] — one `bootstrap api` run as the operator peer.
+# cli <verb> [args...] — one `bootstrap api` run as the operator peer,
+# presenting the operator cert and pinning the web app's TLS key from its
+# startup log (#397: with no terminal, an unpinned key is refused).
 # stdout goes to $WORK_DIR/cli.out, stderr to $WORK_DIR/cli.err; the exit
 # status is the CLI's.
 cli() {
   TMPDIR="$CLI_TMP" "$BOOTSTRAP_BIN" api "$@" --private-key-file "$OPERATOR_KEY" --local-addr "$OPERATOR_ADDR" \
     --server-public-key "$APP_PUB" --endpoint "$WG_ENDPOINT" \
+    --client-cert "$CERT_DIR/client.crt" --client-key "$CERT_DIR/client.key" --server-fingerprint "$TLS_PIN" \
     >"$WORK_DIR/cli.out" 2>"$WORK_DIR/cli.err"
 }
 
@@ -123,6 +126,8 @@ wait_log "tunnel API listener is up" "tunnel API listener (1 operator peers)" 10
 
 APP_PUB=$(compose logs web 2>/dev/null | grep -oE 'wireguard public key [A-Za-z0-9+/=]+' | tail -1 | awk '{print $4}')
 check "web app logged its WireGuard public key" test -n "$APP_PUB"
+TLS_PIN=$(web_tls_fingerprint)
+check "web app logged its TLS server key fingerprint" test -n "$TLS_PIN"
 
 expect_ok "api sync exits 0" sync
 
