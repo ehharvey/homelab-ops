@@ -166,8 +166,8 @@ Goal: get one IncusOS machine up and trusted, with nothing else running yet.
     blue-green with no operator step: the candidate is marked healthy, the old
     instance drains (`superseded`) only after the minimum healthy duration,
     the candidate takes over and retires it, at most one instance acts at any
-    sample, and some agent's heartbeat stays fresh throughout. The
-    stale-checkout stand-down is `agents-act-one-at-a-time-through-failover.sh`'s
+    sample, and the freshest heartbeat never goes `STALE_AFTER` without a
+    newer one. The stale-checkout stand-down is `agents-act-one-at-a-time-through-failover.sh`'s
     (#101, #212): DONE; see #103
 - [x] Decide whether `wg0` keeps the IncusOS management role: DONE (dropped;
   eth0 is the only `management` interface); see #342
