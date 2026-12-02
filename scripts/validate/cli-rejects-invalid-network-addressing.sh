@@ -1,11 +1,13 @@
 #! /bin/bash
 # Validates GH issue #41: seed.Render should reject network addressing that
-# doesn't add up. Three cases, each its own fleet.yaml + render-seed run:
+# doesn't add up. Four cases, each its own fleet.yaml + render-seed run:
 #   1. Instance.static_ip not contained within the declared Network.CIDR.
 #   2. Network.dhcp_excluded_range not contained within Network.CIDR.
 #   3. Instance.static_ip inside the CIDR but outside dhcp_excluded_range
 #      (per docs/Architecture.md, static IPs are meant to be drawn from the
 #      excluded range so DHCP never hands one out from under a node).
+#   4. An IPv6 Network.CIDR, which IPAM can't take (#631): one issue, at the
+#      cidr, and none for the instance's static_ip on it.
 #
 # The script builds the bootstrap CLI binary, generates a client cert (via
 # bootstrap gen-cert), then for each case writes a fleet.yaml and runs
@@ -147,6 +149,33 @@ name: node0
 mac: aa:bb:cc:dd:ee:ff
 network: home-lan
 static_ip: 192.168.1.50
+disk: single
+nic: single
+security:
+  tpm: false
+  secure_boot: true
+applications: [incus]
+EOF
+)"
+
+echo
+echo "== 6. render-seed must reject an IPv6 cidr, once, at the cidr =="
+# [^;]*$: Issues join with "; ", so this also proves the static_ip on that
+# network added no issue of its own.
+expect_render_seed_rejects "render-seed rejects an IPv6 cidr with one issue" \
+  'invalid config: networks\[0\]\.cidr: 2001:db8:1::/64 is not an IPv4 cidr: only IPv4 is supported[^;]*$' "$(cat <<'EOF'
+kind: Network
+name: home-lan
+cidr: 2001:db8:1::/64
+gateway: 2001:db8:1::1
+dhcp_excluded_range: 2001:db8:1::200-2001:db8:1::250
+dns: [2001:db8:1::1]
+---
+kind: Instance
+name: node0
+mac: aa:bb:cc:dd:ee:ff
+network: home-lan
+static_ip: 2001:db8:1::201
 disk: single
 nic: single
 security:

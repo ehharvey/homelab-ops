@@ -257,8 +257,10 @@ func carve(rs []Range, holes []netip.Addr) []Range {
 }
 
 // LastAddr returns p's highest address, every host bit set: its broadcast
-// address for IPv4. It takes any family, because Validate reaches Allocation
-// before anything rejects an IPv6 cidr.
+// address for IPv4. It takes any family: Validate rejects a non-IPv4 cidr
+// before it reaches Allocation, but Network.Allocation is exported and runs
+// without Validate (parse-config's summary computes it for any valid cidr;
+// IPAM calls it after its own IPv4 check).
 func LastAddr(p netip.Prefix) netip.Addr {
 	b := p.Masked().Addr().AsSlice()
 	for i := p.Bits(); i < len(b)*8; i++ {
