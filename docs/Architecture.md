@@ -124,7 +124,7 @@ The web app (`internal/server`) currently exposes:
 | Route | Method | Purpose |
 | --- | --- | --- |
 | `/healthz` | GET | Liveness check |
-| `/sync` | POST | Trigger a config-sync run; returns the synced commit, network/instance counts, diff counts against the prior snapshot, and the sync's `warnings` (state-addressed networks whose addressing was loaded or changed, #199) |
+| `/sync` | POST | Trigger a config-sync run; returns the synced commit, network/instance counts, diff counts against the prior snapshot, and the sync's `warnings` (state-addressed networks whose addressing was loaded or changed, #199). A sync that would renumber an auto-assigned node answers `409` and persists nothing unless `?allow_renumber=true` is passed, for that one sync (#632, `docs/Ipam.md`) |
 | `/status` | GET | Last-synced commit SHA and sync time, if any, and the addressing changes still in effect since the web app started (`sync_warnings`: each state-addressed network's latest load or change, kept until its addressing changes again or leaves state addressing) |
 | `/networks` | GET | All stored `Network` objects |
 | `/instances` | GET | All stored `Instance` objects |

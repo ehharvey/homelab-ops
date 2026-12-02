@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -190,12 +191,12 @@ func (s *Service) SetAgentRepo(repo agentdeploy.Repo) {
 	s.agentRepo = repo
 }
 
-// Sync runs one serialized sync cycle at time now; see SyncOnce for the
-// per-stage semantics and error classification.
-func (s *Service) Sync(ctx context.Context, now time.Time) (SyncResult, error) {
+// Sync runs one serialized sync cycle at time now with opts; see SyncOnce
+// for the per-stage semantics and error classification.
+func (s *Service) Sync(ctx context.Context, now time.Time, opts SyncOptions) (SyncResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := SyncOnce(ctx, s.syncer, s.store, s.tunnels, s.creds, s.addressing, now)
+	res, err := SyncOnce(ctx, s.syncer, s.store, s.tunnels, s.creds, s.addressing, now, opts)
 	if err == nil {
 		s.warnMu.Lock()
 		s.warnings = carryWarnings(s.warnings, res)
@@ -317,8 +318,9 @@ func newDiffCounts(d configdiff.Result) diffCounts {
 // upstream's fault — bad repo content — map to 502) versus a persistence
 // failure or an unreadable addressing file (this deployment's own, map to
 // 500), or git's networks not resolving against this web app's addressing
-// (409, since the fix may be on either side). Callers use errors.Is to tell
-// them apart.
+// (409, since the fix may be on either side), or a sync that would renumber
+// nodes without the operator's opt-in (409 too: the operator's call).
+// Callers use errors.Is to tell them apart.
 var (
 	ErrSync      = errors.New("sync failed")
 	ErrValidate  = errors.New("config validation failed")
@@ -335,7 +337,37 @@ var (
 	// rejection with Rejection.Git issues is ErrValidate, since the commit
 	// is wrong on its own.
 	ErrResolve = errors.New("network addressing does not resolve")
+	// ErrRenumber is a sync refused because it would give auto-assigned
+	// nodes new addresses (ipam.Move) and SyncOptions.AllowRenumber wasn't
+	// set. The error is a *RenumberError naming the moves (#632).
+	ErrRenumber = errors.New("sync would renumber nodes")
 )
+
+// SyncOptions are the operator's choices for one sync. The zero value is
+// the background poller's: it never opts in to anything.
+type SyncOptions struct {
+	// AllowRenumber lets this one sync through when it would move
+	// auto-assigned nodes to new addresses (POST /sync?allow_renumber=true).
+	// The moves are logged as warnings; each moved node must be reflashed,
+	// since its seed still has the old address (docs/Ipam.md).
+	AllowRenumber bool
+}
+
+// RenumberError is the ErrRenumber failure: the moves a sync would have
+// made. errors.Is(err, ErrRenumber) holds for it.
+type RenumberError struct {
+	Moves []ipam.Move
+}
+
+func (e *RenumberError) Error() string {
+	parts := make([]string, len(e.Moves))
+	for i, m := range e.Moves {
+		parts[i] = fmt.Sprintf("%s %s -> %s", m.Instance, m.From, m.To)
+	}
+	return fmt.Sprintf("%v: %d auto-assigned node(s) would move (%s); re-run with allow_renumber=true to accept", ErrRenumber, len(e.Moves), strings.Join(parts, ", "))
+}
+
+func (e *RenumberError) Unwrap() error { return ErrRenumber }
 
 // SyncResult is the outcome of one successful SyncOnce: the synced commit,
 // the resolved Config, its diff against the prior stored snapshot, the
@@ -364,12 +396,23 @@ type SyncResult struct {
 // treated as no baseline — never failing the sync, since the diff is
 // informational and a missing baseline only means auto-assignment can't
 // reuse a prior address this one time. A nil store skips validation, IPAM,
-// the diff, and the replace (sync-only mode). Errors wrap ErrSync
+// the diff, and the replace (sync-only mode).
+//
+// An auto-assigned node whose prior address stopped being reusable (a
+// dhcp.mode flip to or from full, a moved or shrunk node range, a newly
+// carved dns address, a cidr or gateway edit) draws a new one, which its
+// flashed seed doesn't have. Unless opts.AllowRenumber is set, such a sync
+// persists nothing and fails with ErrRenumber, logging each move; with it,
+// the moves are logged as warnings and the sync proceeds (#632,
+// docs/Decisions.md §5).
+//
+// Errors wrap ErrSync
 // (pull/parse), ErrAddressing (the addressing source can't be read),
 // ErrResolve (git's networks don't resolve against the addressing),
 // ErrValidate (git's addressing is wrong on its own, or gateway/range/static_ip semantics), ErrIPAM
-// (duplicate/out-of-range/exhausted static_ip), ErrWireGuard (tunnel IP
-// pool exhausted), or ErrStore (persistence).
+// (duplicate/out-of-range/exhausted static_ip), ErrRenumber (auto-assigned
+// nodes would move, not opted in), ErrWireGuard (tunnel IP pool exhausted),
+// or ErrStore (persistence).
 //
 // When tunnels is non-nil, every synced instance is also reconciled onto
 // the web app's live WireGuard peer table after a successful Replace —
@@ -381,7 +424,7 @@ type SyncResult struct {
 // diff-and-warn posture rather than failing an otherwise-successful sync.
 // Peer removal for instances no longer present is not done here — see
 // docs/Out of Scope.md's existing cert-rotation/revocation deferral.
-func SyncOnce(ctx context.Context, syncer Syncer, store Store, tunnels TunnelSource, creds nodeprovision.CredentialStore, addr Addressing, now time.Time) (SyncResult, error) {
+func SyncOnce(ctx context.Context, syncer Syncer, store Store, tunnels TunnelSource, creds nodeprovision.CredentialStore, addr Addressing, now time.Time, opts SyncOptions) (SyncResult, error) {
 	cfg, sha, err := syncer.Sync(ctx)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("%w: %w", ErrSync, err)
@@ -425,8 +468,18 @@ func SyncOnce(ctx context.Context, syncer Syncer, store Store, tunnels TunnelSou
 			return SyncResult{}, fmt.Errorf("%w: %w", ErrValidate, issues)
 		}
 
-		if err := ipam.Assign(cfg.Networks, cfg.Instances, oldCfg.Instances); err != nil {
+		moves, err := ipam.Assign(cfg.Networks, cfg.Instances, oldCfg.Instances)
+		if err != nil {
 			return SyncResult{}, fmt.Errorf("%w: %w", ErrIPAM, err)
+		}
+
+		// Refuse a renumbering before anything is persisted, unless the
+		// operator opted in for this sync.
+		if len(moves) > 0 {
+			logMovedNodes(moves, opts.AllowRenumber)
+			if !opts.AllowRenumber {
+				return SyncResult{}, &RenumberError{Moves: moves}
+			}
 		}
 
 		if err := wireguard.AssignTunnelIPs(cfg.Instances, oldCfg.Instances); err != nil {
@@ -474,6 +527,22 @@ func SyncOnce(ctx context.Context, syncer Syncer, store Store, tunnels TunnelSou
 	}
 
 	return SyncResult{Commit: sha, Config: cfg, Diff: diff, StateAddressed: stateAddressed, Warnings: warnings}, nil
+}
+
+// logMovedNodes logs each auto-assigned instance ipam.Assign gave a new
+// address. Its flashed seed still has the old one (the seed writes
+// static_ip in every mode until Phase 5, docs/Ipam.md), so the node stays
+// there until it is reflashed. allowed says whether the sync opted in
+// (SyncOptions.AllowRenumber): if so the lines are warnings about moves
+// made, otherwise refusals of moves not made.
+func logMovedNodes(moves []ipam.Move, allowed bool) {
+	for _, m := range moves {
+		if allowed {
+			log.Printf("ipam: WARNING: instance %q on network %q renumbered from %s to %s (allow_renumber=true); its flashed seed still has %s, so reflash it", m.Instance, m.Network, m.From, m.To, m.From)
+		} else {
+			log.Printf("ipam: REFUSED: instance %q on network %q would be renumbered from %s to %s; its flashed seed still has %s, so it must be reflashed once the move is accepted with POST /sync?allow_renumber=true (or revert the change)", m.Instance, m.Network, m.From, m.To, m.From)
+		}
+	}
 }
 
 // logMovedTunnelIPs logs each instance whose tunnel address AssignTunnelIPs
@@ -552,7 +621,17 @@ func handleSync(svc *Service) http.HandlerFunc {
 			return
 		}
 
-		res, err := svc.Sync(r.Context(), time.Now())
+		var opts SyncOptions
+		if v := r.URL.Query().Get("allow_renumber"); v != "" {
+			allow, err := strconv.ParseBool(v)
+			if err != nil {
+				http.Error(w, "allow_renumber must be true or false", http.StatusBadRequest)
+				return
+			}
+			opts.AllowRenumber = allow
+		}
+
+		res, err := svc.Sync(r.Context(), time.Now(), opts)
 		if err != nil {
 			// Avoid returning raw internal errors to clients; keep the
 			// detail in the server log instead.
@@ -568,6 +647,14 @@ func handleSync(svc *Service) http.HandlerFunc {
 				// Neither the remote's fault alone nor this deployment's:
 				// the fix may be in git or in these settings.
 				http.Error(w, "sync failed: git's networks don't resolve against this web app's network addressing (CONFIG_REPO_PRIVATE, NETWORK_ADDRESSING_PATH); see the server log", http.StatusConflict)
+			case errors.Is(err, ErrRenumber):
+				// Not a fault: the change is the operator's to accept.
+				var rerr *RenumberError
+				n := 0
+				if errors.As(err, &rerr) {
+					n = len(rerr.Moves)
+				}
+				http.Error(w, fmt.Sprintf("sync refused: it would renumber %d auto-assigned node(s), whose flashed seeds still have their old addresses (the server log names them); re-run as POST /sync?allow_renumber=true to accept, then reflash those nodes, or revert the change", n), http.StatusConflict)
 			default:
 				http.Error(w, "sync failed", http.StatusBadGateway)
 			}
