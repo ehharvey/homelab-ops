@@ -138,6 +138,12 @@ func validate(c Config, allowUnaddressed bool) Issues {
 			// Without a CIDR, the containment checks below are meaningless.
 			continue
 		}
+		if !n.CIDR.Addr().Is4() {
+			add(path+".cidr", nonIPv4CIDRIssue(n.CIDR))
+			// IPAM and the network/broadcast checks are IPv4-only, so the
+			// gateway, dns and range checks would only add noise.
+			continue
+		}
 		if n.Gateway.IsValid() && !n.CIDR.Contains(n.Gateway) {
 			add(path+".gateway", fmt.Sprintf("%s is not inside cidr %s", n.Gateway, n.CIDR))
 		}
@@ -192,7 +198,7 @@ func validate(c Config, allowUnaddressed bool) Issues {
 		if !inst.StaticIP.IsValid() {
 			continue // DHCP — nothing address-wise to validate here.
 		}
-		if !n.CIDR.IsValid() {
+		if !n.CIDR.IsValid() || !n.CIDR.Addr().Is4() {
 			continue // already reported against the network (or by AddressingIssues)
 		}
 		if !n.CIDR.Contains(inst.StaticIP) {
@@ -434,11 +440,26 @@ func validateDesignations(c Config, add func(path, msg string)) {
 	}
 }
 
+// nonIPv4CIDRIssue is the message for a valid cidr that isn't IPv4: IPAM, and
+// the network/broadcast checks, are IPv4-only in the 0.x line, so the fleet
+// would otherwise pass here and fail at sync's IPAM stage
+// (ipam.NewNetworkPool). An IPv4-mapped prefix (::ffff:10.0.0.0/104) isn't
+// IPv4 to netip either, so its message names the plain IPv4 form.
+func nonIPv4CIDRIssue(p netip.Prefix) string {
+	const msg = "%s is not an IPv4 cidr: only IPv4 is supported (IPAM is IPv4-only)"
+	if a := p.Addr(); a.Is4In6() && p.Bits() >= 96 {
+		plain := netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+		return fmt.Sprintf(msg+"; write the IPv4-mapped %s as %s", p, p, plain)
+	}
+	return fmt.Sprintf(msg, p)
+}
+
 // networkAndBroadcast returns p's network (lowest) and broadcast (highest)
 // addresses; the broadcast is LastAddr's, as Allocation's whole-cidr range
 // ends there. IPv4-only, mirroring ipam.NetworkPool's reserved-address
-// exclusions; ok is false for a non-IPv4 prefix (p is already known-valid by
-// the time callers reach this).
+// exclusions; ok is false for a non-IPv4 prefix. Validate rejects one before
+// reaching here, but Allocation, which is exported, reaches this through
+// carvedAddrs without Validate (p is already known-valid by then).
 func networkAndBroadcast(p netip.Prefix) (network, broadcast netip.Addr, ok bool) {
 	if !p.Addr().Is4() {
 		return netip.Addr{}, netip.Addr{}, false
