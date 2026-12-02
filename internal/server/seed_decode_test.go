@@ -27,7 +27,7 @@ func TestSeedResponseDecodesToRenderedFiles(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	tunnels := &fakeTunnelSource{}
-	if _, err := SyncOnce(ctx, fakeSyncer{cfg: staticIPLessFleet(), sha: "commit1"}, st, tunnels, st, privateRepo, time.Now()); err != nil {
+	if _, err := SyncOnce(ctx, fakeSyncer{cfg: staticIPLessFleet(), sha: "commit1"}, st, tunnels, st, privateRepo, time.Now(), SyncOptions{}); err != nil {
 		t.Fatalf("SyncOnce: %v", err)
 	}
 	rendered, err := resolveInstanceSeed(ctx, st, fakeCertSource{pem: sampleClientCertPEM(t)}, tunnels, st, "devnode1")

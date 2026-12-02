@@ -298,8 +298,11 @@ func pollSync(ctx context.Context, svc *server.Service, interval time.Duration) 
 		// Sync once up front so a fresh process serves current state before
 		// the first interval elapses, then again on every tick. Going through
 		// svc.Sync (the same path POST /sync drives) surfaces diff warnings
-		// against the prior snapshot rather than silently replacing it.
-		if res, err := svc.Sync(ctx, time.Now()); err != nil {
+		// against the prior snapshot rather than silently replacing it. It
+		// never opts in to renumbering nodes, so a change that would move
+		// one is refused and logged on every poll until the operator syncs
+		// with POST /sync?allow_renumber=true or reverts it (#632).
+		if res, err := svc.Sync(ctx, time.Now(), server.SyncOptions{}); err != nil {
 			log.Printf("background sync: %v", err)
 		} else {
 			log.Printf("synced commit %s: %d networks, %d instances", res.Commit, len(res.Config.Networks), len(res.Config.Instances))

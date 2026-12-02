@@ -73,7 +73,7 @@ func openStore(t *testing.T) *store.Store {
 
 func TestSyncOnceRejectsGitAddressingByDefault(t *testing.T) {
 	st := &fakeStore{}
-	_, err := SyncOnce(context.Background(), fakeSyncer{cfg: staticIPLessFleet(), sha: "c1"}, st, nil, nil, Addressing{}, time.Now())
+	_, err := SyncOnce(context.Background(), fakeSyncer{cfg: staticIPLessFleet(), sha: "c1"}, st, nil, nil, Addressing{}, time.Now(), SyncOptions{})
 	if !errors.Is(err, ErrResolve) || !strings.Contains(err.Error(), `network "dev-lan" is addressed in git, but CONFIG_REPO_PRIVATE is not "true"`) {
 		t.Fatalf("SyncOnce = %v, want ErrResolve naming dev-lan and CONFIG_REPO_PRIVATE", err)
 	}
@@ -84,7 +84,7 @@ func TestSyncOnceRejectsGitAddressingByDefault(t *testing.T) {
 
 func TestSyncOnceAddressingSourceError(t *testing.T) {
 	src := &fakeAddressing{err: errors.New("open addressing file: no such file")}
-	_, err := SyncOnce(context.Background(), fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, &fakeStore{}, nil, nil, Addressing{RepoPrivate: true, State: src}, time.Now())
+	_, err := SyncOnce(context.Background(), fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, &fakeStore{}, nil, nil, Addressing{RepoPrivate: true, State: src}, time.Now(), SyncOptions{})
 	if !errors.Is(err, ErrAddressing) {
 		t.Fatalf("SyncOnce = %v, want ErrAddressing", err)
 	}
@@ -118,7 +118,7 @@ func TestSyncOnceRejectsUnresolvableAddressing(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &fakeAddressing{nets: tc.state}
-			_, err := SyncOnce(context.Background(), fakeSyncer{cfg: tc.cfg, sha: "c1"}, &fakeStore{}, nil, nil, Addressing{RepoPrivate: true, State: src}, time.Now())
+			_, err := SyncOnce(context.Background(), fakeSyncer{cfg: tc.cfg, sha: "c1"}, &fakeStore{}, nil, nil, Addressing{RepoPrivate: true, State: src}, time.Now(), SyncOptions{})
 			if !errors.Is(err, ErrResolve) || errors.Is(err, ErrValidate) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("SyncOnce = %v, want ErrResolve, not ErrValidate, containing %q", err, tc.want)
 			}
@@ -166,7 +166,7 @@ func TestSyncOnceMixedFleet(t *testing.T) {
 	certs := fakeCertSource{pem: sampleClientCertPEM(t)}
 	src := &fakeAddressing{nets: []config.Network{labAddressing()}}
 
-	res, err := SyncOnce(ctx, fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, st, tunnels, st, Addressing{RepoPrivate: true, State: src}, time.Now())
+	res, err := SyncOnce(ctx, fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, st, tunnels, st, Addressing{RepoPrivate: true, State: src}, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("SyncOnce: %v", err)
 	}
@@ -199,13 +199,13 @@ func TestSeedIdenticalAcrossAddressingModes(t *testing.T) {
 	tunnels := &fakeTunnelSource{}
 	certs := fakeCertSource{pem: sampleClientCertPEM(t)}
 
-	if _, err := SyncOnce(ctx, fakeSyncer{cfg: mixedFleet(true), sha: "c1"}, st, tunnels, st, privateRepo, time.Now()); err != nil {
+	if _, err := SyncOnce(ctx, fakeSyncer{cfg: mixedFleet(true), sha: "c1"}, st, tunnels, st, privateRepo, time.Now(), SyncOptions{}); err != nil {
 		t.Fatalf("SyncOnce (lab in git): %v", err)
 	}
 	fromGit := fetchInstanceSeed(t, st, certs, tunnels, st, "labnode")
 
 	src := &fakeAddressing{nets: []config.Network{labAddressing()}}
-	res, err := SyncOnce(ctx, fakeSyncer{cfg: mixedFleet(false), sha: "c2"}, st, tunnels, st, Addressing{RepoPrivate: true, State: src}, time.Now())
+	res, err := SyncOnce(ctx, fakeSyncer{cfg: mixedFleet(false), sha: "c2"}, st, tunnels, st, Addressing{RepoPrivate: true, State: src}, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("SyncOnce (lab in state): %v", err)
 	}
@@ -231,13 +231,13 @@ func TestSyncRereadsAddressingAtSameCommit(t *testing.T) {
 	svc := NewService(fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, st, nil, nil, nil, nil)
 	svc.SetAddressing(Addressing{RepoPrivate: true, State: src})
 
-	if _, err := svc.Sync(ctx, time.Now()); err != nil {
+	if _, err := svc.Sync(ctx, time.Now(), SyncOptions{}); err != nil {
 		t.Fatalf("first Sync: %v", err)
 	}
 	moved := labAddressing()
 	moved.Gateway = addr("10.0.2.254")
 	src.nets = []config.Network{moved}
-	res, err := svc.Sync(ctx, time.Now())
+	res, err := svc.Sync(ctx, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("second Sync: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestSyncRereadsAddressingAtSameCommit(t *testing.T) {
 
 	// A third sync finds the addressing unchanged, so it reports nothing,
 	// but /status keeps the change until the addressing changes again.
-	if res, err := svc.Sync(ctx, time.Now()); err != nil || len(res.Warnings) != 0 {
+	if res, err := svc.Sync(ctx, time.Now(), SyncOptions{}); err != nil || len(res.Warnings) != 0 {
 		t.Fatalf("third Sync = %q, %v; want no warnings", res.Warnings, err)
 	}
 	if got := statusWarnings(t, svc); !reflect.DeepEqual(got, []string{want}) {
@@ -266,7 +266,7 @@ func TestSyncRereadsAddressingAtSameCommit(t *testing.T) {
 	// so /status drops the warning though this sync reports none.
 	svc.syncer = fakeSyncer{cfg: mixedFleet(true), sha: "c2"}
 	src.nets = nil
-	if res, err := svc.Sync(ctx, time.Now()); err != nil || len(res.Warnings) != 0 {
+	if res, err := svc.Sync(ctx, time.Now(), SyncOptions{}); err != nil || len(res.Warnings) != 0 {
 		t.Fatalf("Sync with lab in git = %q, %v; want no warnings", res.Warnings, err)
 	}
 	if got := statusWarnings(t, svc); len(got) != 0 {
@@ -304,7 +304,7 @@ func TestCarryWarnings(t *testing.T) {
 func TestSyncOnceUnreadablePriorReportsNoChanges(t *testing.T) {
 	st := &fakeStore{synced: true, commit: "c0", networksErr: errors.New("db locked")}
 	src := &fakeAddressing{nets: []config.Network{labAddressing()}}
-	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, st, nil, nil, Addressing{RepoPrivate: true, State: src}, time.Now())
+	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, st, nil, nil, Addressing{RepoPrivate: true, State: src}, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("SyncOnce: %v", err)
 	}
