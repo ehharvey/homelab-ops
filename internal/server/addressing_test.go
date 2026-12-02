@@ -126,6 +126,26 @@ func TestSyncOnceRejectsUnresolvableAddressing(t *testing.T) {
 	}
 }
 
+// TestSyncOnceRejectsStateNetworkWithoutGateway (#629): a state-addressed
+// network can't carry a git static_ip, so its instances always get IPAM
+// addresses, which render with the gateway as their default route. An
+// addressing-file entry with no gateway is rejected at sync as ErrValidate
+// naming the network, and nothing is stored, rather than syncing and
+// failing later at the seed route.
+func TestSyncOnceRejectsStateNetworkWithoutGateway(t *testing.T) {
+	lab := labAddressing()
+	lab.Gateway = netip.Addr{}
+	st := &fakeStore{}
+	src := &fakeAddressing{nets: []config.Network{lab}}
+	_, err := SyncOnce(context.Background(), fakeSyncer{cfg: mixedFleet(false), sha: "c1"}, st, nil, nil, Addressing{RepoPrivate: true, State: src}, time.Now())
+	if !errors.Is(err, ErrValidate) || !strings.Contains(err.Error(), `networks[1].gateway: network "lab" needs a gateway: instance "labnode"`) {
+		t.Fatalf("SyncOnce = %v, want ErrValidate naming networks[1].gateway, lab and labnode", err)
+	}
+	if st.replaced {
+		t.Error("a sync rejected for a missing gateway replaced the stored snapshot")
+	}
+}
+
 // TestSyncAddressingRejectionStatus: POST /sync answers a resolution that
 // doesn't fit this web app's addressing with 409, naming the settings, not
 // with the 502 that blames the git remote. Addressing git gets wrong on its

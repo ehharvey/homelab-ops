@@ -1,11 +1,13 @@
 #! /bin/bash
 # Validates GH issue #41: seed.Render should reject network addressing that
-# doesn't add up. Three cases, each its own fleet.yaml + render-seed run:
+# doesn't add up. Four cases, each its own fleet.yaml + render-seed run:
 #   1. Instance.static_ip not contained within the declared Network.CIDR.
 #   2. Network.dhcp_excluded_range not contained within Network.CIDR.
 #   3. Instance.static_ip inside the CIDR but outside dhcp_excluded_range
 #      (per docs/Architecture.md, static IPs are meant to be drawn from the
 #      excluded range so DHCP never hands one out from under a node).
+#   4. Instance.static_ip on a Network with no gateway (#629): Validate
+#      reports networks[0].gateway, before seed.Render's own backstop.
 #
 # The script builds the bootstrap CLI binary, generates a client cert (via
 # bootstrap gen-cert), then for each case writes a fleet.yaml and runs
@@ -19,7 +21,7 @@ cd "$ROOT_DIR" || exit 1
 # shellcheck source=scripts/validate/lib.sh
 . "$ROOT_DIR/scripts/validate/lib.sh"
 
-VALIDATE_PROVES="render-seed rejects network addressing that doesn't add up (#41)"
+VALIDATE_PROVES="render-seed rejects network addressing that doesn't add up (#41, #629)"
 VALIDATE_GROUP="none"
 VALIDATE_NEEDS="go"
 VALIDATE_DURATION="~2s"
@@ -147,6 +149,31 @@ name: node0
 mac: aa:bb:cc:dd:ee:ff
 network: home-lan
 static_ip: 192.168.1.50
+disk: single
+nic: single
+security:
+  tpm: false
+  secure_boot: true
+applications: [incus]
+EOF
+)"
+
+echo
+echo "== 6. render-seed must reject a static_ip on a network with no gateway =="
+# The pattern is Validate's issue, not seed.go's "gateway is required" render
+# error: the point is that validation catches it before rendering does.
+expect_render_seed_rejects "render-seed rejects static_ip on a network with no gateway" \
+  'networks\[0\]\.gateway: network "home-lan" needs a gateway' "$(cat <<'EOF'
+kind: Network
+name: home-lan
+cidr: 192.168.1.0/24
+dns: [192.168.1.1]
+---
+kind: Instance
+name: node0
+mac: aa:bb:cc:dd:ee:ff
+network: home-lan
+static_ip: 192.168.1.5
 disk: single
 nic: single
 security:
