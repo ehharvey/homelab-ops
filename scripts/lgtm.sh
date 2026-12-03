@@ -12,6 +12,12 @@
 # docs/** to the wiki. Running it from a local `gh` keeps the merge attributed
 # to a real user, so push-triggered workflows on main keep firing.
 #
+# Then it dispatches .github/workflows/auto-rebase.yml, so a PR that's already
+# BEHIND main is rebased now rather than at the next merge (#696; GitHub blocks
+# the _target form of pull_request that used to start it in public repos). A
+# failed dispatch only warns: the PR is queued either way, and the workflow's
+# hourly schedule rebases it.
+#
 # Usage:
 #   make lgtm            # the PR for the current branch
 #   make lgtm PR=123     # a PR opened some other way
@@ -38,5 +44,9 @@ if [ "$state" != "OPEN" ]; then
 fi
 
 gh pr merge "$pr" --auto --rebase --delete-branch
+
+if ! gh workflow run auto-rebase.yml --ref main >/dev/null; then
+	echo "lgtm: warning: couldn't dispatch auto-rebase.yml; if #$pr is behind main, the hourly auto-rebase run rebases it." >&2
+fi
 
 gh pr view "$pr" --json number,url --jq '"lgtm: #\(.number) queued for auto-merge — \(.url)"'
