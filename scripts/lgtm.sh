@@ -2,8 +2,10 @@
 # Approve a PR opened by `make ship` and let it merge (#125).
 #
 # Enables auto-merge rather than merging outright, so the required checks
-# (build-test, lint, docker-smoke, one-commit) still have to pass — this says
-# "I'm happy with the diff", not "merge regardless".
+# (build-test, lint, docker-smoke, one-commit, validate/hardware) still have to
+# pass — this says "I'm happy with the diff", not "merge regardless". The last
+# one comes from the hardware queue on homelab-host, so while the host is off
+# the PR waits (#666).
 #
 # Deliberately a local command rather than an `issue_comment` workflow reacting
 # to an "lgtm" comment: a merge enabled with GITHUB_TOKEN is attributed to
