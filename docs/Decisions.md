@@ -1100,7 +1100,31 @@ human; the queue does, through #665's lock on the Incus server itself (§25),
 around a sweep of interrupted runs' leftovers (§21) and the run. And because
 the queue isn't a GitHub job, an offline host doesn't leave a job queued amber
 until GitHub's 24-hour timeout: the status simply arrives when the host runs
-it. Whether it blocks merges is #666's call.
+it. Until it arrives, the PR can't merge.
+
+**`validate/hardware` is a required check on `main` (#666).** Every PR into
+`main` needs it alongside `one-commit`, `build-test`, `lint` and
+`docker-smoke`, docs-only PRs included. The queue posts it on every eligible
+head with no path filter, so it doesn't have the problem that keeps
+`docs.yml`'s path-filtered `mermaid` job off the list. A fork PR can't merge as
+it stands, because eligibility (below) never accepts one: its change has to be
+pushed to a same-repo branch first. There is no override status and no
+ruleset bypass actor. The ruleset stays strict, so when `main` moves,
+`auto-rebase.yml` rewrites every auto-merge PR and each one needs a new run of
+about 48 minutes; the queue runs auto-merge PRs first for that reason.
+
+The objection to this is that the host is a desktop that is often powered
+off, and a required check waiting on it either trains people to ignore it or
+stalls merges. It can't be ignored, since it blocks; so the cost is the stall,
+and the operator accepts it: while `homelab-host` is off or the job is broken,
+nothing merges. A broken job is recovered by an admin removing the context
+from the ruleset, fixing the job and adding the context back, never by waiving
+it for one PR (the `gh api` commands are in `scripts/validate/README.md` § "The
+hardware queue"). Keeping the host up more of the time is separate, later
+work. Because a required gate can't be allowed to flake (§22), the check was
+made required only after a soak: 5 consecutive correct final statuses on
+eligible heads, counted from when #683 and #677 fixed the scripts that flaked
+or leaked from the queue VM.
 
 Untrusted code is kept off the host by eligibility, not by where it runs: a
 PR runs only if it targets `main`, isn't cross-repository, its author is on an
@@ -1386,8 +1410,9 @@ every compose script's cleanup trap calls: it blocks until the containers and
 published ports are actually gone. It is a no-op where `down` is already
 synchronous, and defends the group's determinism on an older or CI-provided
 Compose whose version the repo does not control — which matters precisely
-because enforcement (#146, a *required* validate check) is the next step, and a
-required gate cannot be allowed to flake on a runner we didn't measure.
+because enforcement followed (#666 made `validate/hardware` a *required*
+check), and a required gate cannot be allowed to flake on a runner we didn't
+measure.
 
 ## 23. node0 needs the internet, so the tunnel test can't be hermetic (#137)
 

@@ -16,6 +16,12 @@
 # because .github/workflows/auto-rebase.yml rebases BEHIND PRs rather than
 # merge-updating them (see docs/Development Conventions.md "Linting & CI").
 #
+# The required contexts it asserts include `validate/hardware` (#666), which the
+# hardware queue posts (scripts/validate/README.md "The hardware queue"). The
+# throwaway PR is one the queue accepts, so it may pick its head up; closing
+# the PR stops that run, which the queue marks `error` "superseded". Step 4
+# waits for `one-commit` only, never for the ~48-minute hardware run.
+#
 # The throwaway PR is always closed, never merged. Its branch is prefixed
 # `validate-119/` so a leaked one is obvious. All work happens in a temporary
 # worktree, so the caller's checkout is never switched (#280); the last check
@@ -146,13 +152,13 @@ rules=$(gh api "repos/$REPO/rulesets/$RULESET_ID")
 echo "$rules" | jq -e '.rules[] | select(.type=="required_status_checks")' >/dev/null \
 	|| fail "no required_status_checks rule on main — nothing would block a bad merge. Configure it first."
 
-for ctx in one-commit build-test lint docker-smoke; do
+for ctx in one-commit build-test lint docker-smoke validate/hardware; do
 	echo "$rules" | jq -e --arg c "$ctx" \
 		'.rules[] | select(.type=="required_status_checks")
 		 | .parameters.required_status_checks[] | select(.context==$c)' >/dev/null \
 		|| fail "'$ctx' is not a required status check"
 done
-pass "build-test, lint, docker-smoke, one-commit are all required"
+pass "build-test, lint, docker-smoke, one-commit, validate/hardware are all required"
 
 strict=$(echo "$rules" | jq -r '.rules[] | select(.type=="required_status_checks")
 	| .parameters.strict_required_status_checks_policy')

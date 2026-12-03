@@ -83,7 +83,8 @@ accident (which is exactly how #107 broke four scripts).
 **What runs it automatically.** The hardware groups (`incus`, `incus-vm`) run
 on every trusted PR head through [the hardware queue](#the-hardware-queue-664),
 a polling job in a VM on `homelab-host` that posts `validate/hardware`, under
-`--strict --allow-skip incus-cluster`. There is still no validate workflow in
+`--strict --allow-skip incus-cluster`; that status is a required check on
+`main` (#666). There is still no validate workflow in
 `.github/workflows/` for the `none` and `compose` groups, so for those the
 "belongs in CI" column below states intent, not current fact.
 
@@ -211,10 +212,15 @@ lxc/incus-os cut a new tag.
 
 **Pin PRs need an operator push before their checks run.** The PR is opened
 with `GITHUB_TOKEN`, and a `GITHUB_TOKEN` push triggers no workflows. So it
-arrives without the required checks (`build-test`, `lint`, `docker-smoke`,
-`one-commit`) and stays blocked. To land one: check out the branch, run
-`make incusos-base` and the scripts that use the image, then push to the branch
-(amending the commit is enough). This is a known limitation and it is accepted:
+arrives without the workflow-run required checks (`build-test`, `lint`,
+`docker-smoke`, `one-commit`) and stays blocked. The fifth required check,
+`validate/hardware`, does arrive: [the hardware queue](#the-hardware-queue-664)
+isn't a workflow, and it runs the PR whatever token opened it
+(`app/github-actions` is on its author list). That doesn't unblock it, since
+the other four still need the operator's push. To land one: check out the
+branch, run `make incusos-base` and the scripts that use the image, then push
+to the branch (amending the commit is enough). The push is a new head, so the
+queue runs it again. This is a known limitation and it is accepted:
 a pin refresh is meant to be a conscious act (§21), not something that merges
 itself.
 
@@ -542,7 +548,52 @@ a time**, and posts the result to that commit as the status
 `validate/hardware`. It pulls work, so nothing reaches into the host from
 outside: no runner, no tailnet hop, no inbound credential
 (`docs/Decisions.md` §20 records why this replaced the hosted-runner route).
-The status is **not required** yet; #666 makes it so.
+
+**`validate/hardware` is a required check on `main`** (#666,
+`docs/Decisions.md` §20), alongside `one-commit`, `build-test`, `lint` and
+`docker-smoke`:
+
+- Every PR into `main` needs it, docs-only PRs included; there is no path
+  filter, since the queue posts it on every eligible head.
+- **While `homelab-host` is off or the job is broken, nothing merges.** An
+  offline host leaves no job queued amber; the status just isn't there, and
+  the PR waits until the host is back and has run it. There is no override
+  status and no ruleset bypass actor.
+- A fork PR can't merge as it stands, because the queue never runs one (below).
+  Push its change to a same-repo branch first.
+- The ruleset stays strict, so when `main` moves, `auto-rebase.yml` rewrites
+  every auto-merge PR and each one needs a new run (about 48 minutes). That's
+  why auto-merge PRs go first.
+
+**Recovering from a broken job.** An admin takes the context out of the
+`main` ruleset, fixes the job, and puts it back; nothing waives it for one PR.
+The ruleset is found by name, as `multi-commit-pr-cannot-reach-main.sh` finds
+it, and `PUT` replaces its whole `rules` list, so each command rewrites only
+the required-check entry and sends the rest back as it was:
+
+```
+REPO=ehharvey/homelab-ops
+ID=$(gh api "repos/$REPO/rulesets?per_page=100" --jq '.[] | select(.name == "main") | .id')
+
+# remove validate/hardware
+gh api "repos/$REPO/rulesets/$ID" --jq '{rules: [.rules[]
+  | if .type == "required_status_checks"
+    then .parameters.required_status_checks |= map(select(.context != "validate/hardware"))
+    else . end]}' \
+  | gh api -X PUT "repos/$REPO/rulesets/$ID" --input - \
+      --jq '.rules[] | select(.type == "required_status_checks") | .parameters'
+
+# restore it, once the job is fixed (also how it was first added)
+gh api "repos/$REPO/rulesets/$ID" --jq '{rules: [.rules[]
+  | if .type == "required_status_checks"
+    then .parameters.required_status_checks |= (map(select(.context != "validate/hardware")) + [{context: "validate/hardware"}])
+    else . end]}' \
+  | gh api -X PUT "repos/$REPO/rulesets/$ID" --input - \
+      --jq '.rules[] | select(.type == "required_status_checks") | .parameters'
+```
+
+Each prints the required checks as they now stand; strict stays `true`.
+`multi-commit-pr-cannot-reach-main.sh` fails while the context is out.
 
 The code is `scripts/hardware-queue/`: `job.sh` (the queue, a systemd service
 in the VM), `setup.sh` (builds the VM), `provision.sh` (its tools) and
