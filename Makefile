@@ -4,6 +4,8 @@ GO ?= go
 BOOTSTRAP_BIN := bin/bootstrap
 WEB_BIN := bin/web
 AGENT_BIN := bin/agent
+# A literal comma, for use inside $(if ...) where a bare one splits arguments.
+comma := ,
 # The golangci-lint version lives only in .golangci-lint-version (#329): this
 # image tag, and so `make lint` and `make fmt`, and CI's lint job (through
 # golangci-lint-action's version-file) all read it. To bump, edit that file.
@@ -130,8 +132,14 @@ wt-gc:
 # build failure would make a correct run red. run.sh still reports 3 rather than
 # 0, because "not everything ran" is worth saying out loud — the Makefile
 # decides what that means for a gate, the harness only reports it.
+#
+# The IncusOS scripts are opt-in (#605): with VALIDATE_OS unset or empty they
+# skip under host-os, and only then is host-os allowed. A named backend stays
+# strict, so `VALIDATE_OS=incusos make validate` requires them, and a future
+# backend fails on a script that doesn't support it rather than passing by
+# skipping it (scripts/validate/README.md § The host-OS backend).
 validate:
-	@./scripts/validate/run.sh --group none,compose --strict --allow-skip base-image; \
+	@./scripts/validate/run.sh --group none,compose --strict --allow-skip base-image$(if $(VALIDATE_OS),,$(comma)host-os); \
 	rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 3 ] || exit $$rc
 
 # Needs the Incus remote, home-lan, flasher-tool and the IncusOS base image.
@@ -139,8 +147,10 @@ validate:
 # export it to use another image. Serial by necessity: these share the home-lan
 # bridge. run.sh takes the hardware lock on the Incus server first, and exits 2
 # naming the holder if another run has it (#665, scripts/validate/README.md).
+# These groups are the Incus subset, so it opts in to incusos itself (#605)
+# unless the caller set VALIDATE_OS to something else.
 validate-hardware:
-	./scripts/validate/run.sh --group incus,incus-vm
+	VALIDATE_OS=$(or $(VALIDATE_OS),incusos) ./scripts/validate/run.sh --group incus,incus-vm
 
 # Fetch, verify and cache the IncusOS base image pinned in
 # scripts/incusos-base.version (~610 MB down, 3.2 GB on disk) under the main
