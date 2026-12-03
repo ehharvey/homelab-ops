@@ -12,7 +12,9 @@ name: Bump incus-os submodule
 # submodule PR's diff.
 #
 # The submodule PR is opened with ISSUE264_REBASE_BOT_PAT (#287), so its push
-# triggers the required checks (build-test, lint, docker-smoke, one-commit).
+# triggers the required workflow checks (build-test, lint, docker-smoke,
+# one-commit). The fifth, validate/hardware, comes from the hardware queue on
+# homelab-host whatever token opened the PR (#666).
 # scripts/incusos-bump-is-trivial.sh then decides whether the bump is
 # provenance-only: the submodule pointer plus the `// Vendored from ... @ <sha>`
 # stamps and nothing else. Only then does the job enable auto-merge, with the
@@ -24,8 +26,8 @@ name: Bump incus-os submodule
 # write, since check-and-bump writes through the PAT alone.
 #
 # The pin PR is opened with GITHUB_TOKEN, and a GITHUB_TOKEN push triggers no
-# workflows: it arrives without the required checks and stays blocked until the
-# operator pushes to the branch. That wait is accepted: refreshing a pinned
+# workflows: it arrives without the required workflow checks and stays blocked
+# until the operator pushes to the branch (validate/hardware still arrives). That wait is accepted: refreshing a pinned
 # image is meant to be a conscious act (docs/Decisions.md §21). See
 # scripts/validate/README.md.
 #
@@ -218,7 +220,7 @@ jobs:
             `https://images.linuxcontainers.org/os/index.sjson`.
 
             This PR was opened with `GITHUB_TOKEN`, so no workflow ran on it and
-            its required checks are missing. Before merging, run
+            its required workflow checks are missing. Before merging, run
             `make incusos-base` on this branch, re-run the validate scripts
             that use the image, then push to the branch (an amend is enough)
             so the checks run. After the merge, every checkout's `[base-image]`

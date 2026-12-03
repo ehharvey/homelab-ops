@@ -159,7 +159,8 @@ jobs:
   # pr-shape.yml's identity step can still land with another committer; only
   # this job sees that. It runs on pushes only and is NOT a required check: on
   # a PR it reports skipped, and the ruleset's required list stays build-test,
-  # lint, docker-smoke and one-commit.
+  # lint, docker-smoke, one-commit and the hardware queue's validate/hardware
+  # (#666).
   #
   # The range is before..sha. On the history rewrite's force-push, `before`
   # (the old head) isn't an ancestor of `sha`, so the range is the whole new
