@@ -103,7 +103,7 @@ NEEDS_LOCK=0
 for f in "$SUITE_DIR"/*.sh; do
 	base="$(basename "$f")"
 	case "$base" in
-	lib*.sh | run.sh) continue ;;
+	lib*.sh | run.sh | locked.sh) continue ;;
 	esac
 	[ -x "$f" ] || continue
 	desc="$("$f" --describe 2>/dev/null)"

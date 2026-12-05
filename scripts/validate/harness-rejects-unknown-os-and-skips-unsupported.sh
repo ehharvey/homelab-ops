@@ -122,7 +122,7 @@ check "--describe reports an agnostic script as any" grep -qx 'os:       any' <<
 # 6. The real suite declares, and only known backends.
 undeclared="" unknown=""
 for f in "$SUITE_DIR"/*.sh; do
-	case "$(basename "$f")" in lib*.sh | run.sh) continue ;; esac
+	case "$(basename "$f")" in lib*.sh | run.sh | locked.sh) continue ;; esac
 	grep -q '^VALIDATE_SUPPORTED_OS=' "$f" || undeclared="$undeclared $(basename "$f")"
 	declared=$(env -u VALIDATE_OS "$f" --describe 2>/dev/null | sed -n 's/^os: *//p')
 	for os in $declared; do
