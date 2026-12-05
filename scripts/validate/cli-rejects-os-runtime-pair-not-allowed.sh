@@ -3,7 +3,8 @@
 # runtime against the allowed-pairs table, and requires every Instance in the
 # fleet (its one cluster) to resolve to the same os and the same runtime.
 # Proved on the real CLI: `bootstrap render-seed` runs config.Validate
-# (cmd/bootstrap/cmd/render_seed.go); `parse-config` doesn't.
+# (cmd/bootstrap/cmd/render_seed.go). `parse-config` runs the same checks
+# through config.ValidateUnresolved (#628); this script drives render-seed.
 #
 # Rejected, each grepping for its own error text:
 #   1. os: incusos + runtime: kubernetes, with only the pair error.
