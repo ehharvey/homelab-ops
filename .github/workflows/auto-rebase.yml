@@ -6,17 +6,28 @@ name: Auto-rebase
 #
 # Triggers:
 # - push to main: something landed, so every other queued PR is now behind.
-# - auto_merge_enabled: `make lgtm` on a PR that's already behind gets rebased
-#   straight away rather than waiting for the next merge.
-#   pull_request_target runs main's copy of this workflow with no PR code
-#   checked out, so a PR can't change what runs here.
-# - workflow_dispatch: a manual sweep.
+# - workflow_dispatch: `make lgtm` (scripts/lgtm.sh) dispatches a run right
+#   after enabling auto-merge, so a PR that's already behind is rebased
+#   straight away rather than waiting for the next merge. Also a manual sweep.
+# - schedule, hourly: the backstop for auto-merge enabled some other way (the
+#   web UI, a plain `gh pr merge --auto`) or a dispatch from `make lgtm` that
+#   failed. It's only a backstop, so an hour's wait is fine. Its cost: a
+#   rebase that fails for a reason other than a conflict GitHub reports (an
+#   expired ISSUE264_REBASE_BOT_PAT, or a PR whose mergeable stays UNKNOWN but
+#   does conflict) is retried every hour, and each attempt turns the run red
+#   and notifies. comment_once keeps the PR to one comment per head. That's
+#   accepted: a red run each hour is how a broken token gets noticed, and the
+#   PR's own fix (a local rebase, a new token) stops it.
+# No _target form of pull_request (#696): GitHub blocks it in public repos,
+# so the workflow failed at startup. Not pull_request's auto_merge_enabled
+# either: it would run the PR's own copy of this workflow with the rebase PAT,
+# and pull_request runs don't start while a PR conflicts with its base. Every
+# trigger here runs main's copy with no PR code checked out.
 on:
   push:
     branches: [main]
-  pull_request_target:
-    types: [auto_merge_enabled]
-    branches: [main]
+  schedule:
+    - cron: "41 * * * *"
   workflow_dispatch: {}
 
 # GITHUB_TOKEN only reads PRs and posts conflict comments. The rebase itself
