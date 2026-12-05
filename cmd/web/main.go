@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -54,9 +55,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, cfg.StorePath)
+	st, err := openStore(ctx, cfg.StorePath)
 	if err != nil {
-		return fmt.Errorf("open store: %w", err)
+		return err
 	}
 	defer st.Close() //nolint:errcheck // best-effort cleanup on shutdown
 
@@ -126,6 +127,30 @@ func run() error {
 		serveErr = err
 	}
 	return serveErr
+}
+
+// openStore opens the local store at path (STORE_PATH), creating the default
+// path's directory first (#355): the image has none, and an appliance that
+// mounts a volume there has one already. A path the operator set is used as
+// given, so a mistyped mount point fails here rather than quietly writing
+// into the container's own filesystem. The error names STORE_PATH.
+func openStore(ctx context.Context, path string) (*store.Store, error) {
+	if path == deployconfig.DefaultStorePath {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("open store: create the default STORE_PATH's directory (set STORE_PATH to a writable file, docs/Deployment.md): %w", err)
+		}
+	}
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("open store %q (set STORE_PATH to a writable file, docs/Deployment.md): %w", path, err)
+	}
+	if path == deployconfig.MemoryStorePath {
+		log.Print("store: STORE_PATH=" + deployconfig.MemoryStorePath + " keeps nothing across a restart, the WireGuard identity and IPAM assignments included")
+	} else {
+		//nolint:gosec // G706: the path is an operator-supplied env var (not untrusted input) and %q quotes it
+		log.Printf("store %q", path)
+	}
+	return st, nil
 }
 
 // noteRetiredPort logs that a set PORT, which #195 retired, isn't read.

@@ -23,6 +23,13 @@
 # fails instead of starting the stack (#271). It renders the config with the
 # call's own global options (-f, --env-file, ...), so it checks the config the
 # call would start.
+#
+# Every `up` gets --renew-anon-volumes (#355): docker-compose.yml keeps the
+# web app's store on an anonymous volume, which a recreating `up` would carry
+# over. Renewing it gives each recreated web container an empty store, as the
+# old in-memory default did, so neither a script's mid-run `compose up -d web`
+# nor a stack a killed run left behind hands its store on. `compose restart`
+# keeps the container, and so the store.
 compose() {
 	_compose_parse "$@"
 	case "$_COMPOSE_SUB" in
@@ -31,6 +38,11 @@ compose() {
 	down | ps | logs | exec | config | version | ls | images | top | port | stop | kill | rm | pause | unpause | events | cp | wait | stats | attach) ;;
 	*) _compose_ports_listed "$@" || return 1 ;;
 	esac
+	if [ "$_COMPOSE_SUB" = up ]; then
+		shift $((${#_COMPOSE_GLOBALS[@]} + 1))
+		_compose "${_COMPOSE_GLOBALS[@]}" up --renew-anon-volumes "$@"
+		return
+	fi
 	_compose "$@"
 }
 
@@ -199,8 +211,12 @@ _compose_publish_port() {
 # nondeterminism #153 set out to kill. This barrier makes the suite robust to
 # that difference — including on a CI runner whose Compose version we don't
 # control (#146) — and is a no-op when `down` is already synchronous.
+#
+# -v removes the web service's anonymous store volume (docker-compose.yml,
+# #355). The next `up` would start a fresh one anyway; this just keeps
+# dangling volumes from piling up across runs.
 compose_down() {
-	compose down --remove-orphans >/dev/null 2>&1
+	compose down -v --remove-orphans >/dev/null 2>&1
 	# Bounded, best-effort: wait until no project container remains and none of
 	# the stack's published host ports are still bound, then return. Never fails
 	# the caller — a stuck teardown gives up after ~15s rather than hanging the
