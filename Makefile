@@ -1,12 +1,13 @@
-.PHONY: build test lint lint-sh lint-docs fmt tidy clean hooks ship lgtm ready wt wt-list wt-gc vendor-incusos docker-build dev validate validate-hardware incusos-base
+.PHONY: build test lint lint-sh lint-docs fmt fmt-check tidy clean hooks ship lgtm ready wt wt-list wt-gc vendor-incusos docker-build dev validate validate-hardware incusos-base
 
 GO ?= go
 BOOTSTRAP_BIN := bin/bootstrap
 WEB_BIN := bin/web
 AGENT_BIN := bin/agent
 # The golangci-lint version lives only in .golangci-lint-version (#329): this
-# image tag, and so `make lint` and `make fmt`, and CI's lint job (through
-# golangci-lint-action's version-file) all read it. To bump, edit that file.
+# image tag, and so `make lint`, `make fmt` and `make fmt-check`, and CI's lint
+# job (through golangci-lint-action's version-file, and `make fmt-check`) all
+# read it. To bump, edit that file.
 LINT_IMAGE := golangci/golangci-lint:$(shell cat .golangci-lint-version)
 # Likewise the shellcheck version lives only in .shellcheck-version (#418):
 # this image tag, which `make lint-sh` and so `make lint` and CI's lint job run,
@@ -80,6 +81,13 @@ lint-docs:
 # packages or modules, so it is cheap beside a running lint.
 fmt:
 	docker run --rm -v $(CURDIR):/app -w /app $(LINT_IMAGE) golangci-lint fmt
+
+# Prints the diff `make fmt` would apply, rewriting nothing (the tree is mounted
+# read-only), and fails when it isn't empty (#361). CI's lint job runs it, so a
+# misformatted file shows up as that exact diff rather than only as a lint
+# issue from golangci-lint-action's formatters.
+fmt-check:
+	docker run --rm -v $(CURDIR):/app:ro -w /app $(LINT_IMAGE) golangci-lint fmt --diff
 
 tidy:
 	$(GO) mod tidy
