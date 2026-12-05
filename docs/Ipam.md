@@ -57,12 +57,13 @@ Assignment algorithm (conceptual)
 2. Validate explicit static_ip values for syntax and membership (CIDR / uncarved node range).
 3. Reserve explicit static_ip values among the current batch (reject duplicates within the batch).
 4. For each explicit static_ip, check it against prior-assigned IPs (per Network, from the durable store): if it equals a *different* instance's prior IP, reject the sync (ErrDuplicate). If it equals the *same* instance's own prior IP, accept it as usual.
-5. Auto-assign remaining instances (no explicit static_ip), in two passes. First, every one of them takes back its own prior-assigned IP if it's still valid for the Network and not reserved by an explicit value from step 3/4. Then each one still without an address draws the next free address from the Network's effective node range (the excluded range, or the pool in `full`) in ascending order, skipping already-taken addresses. Reusing every prior before any draw is what keeps a new instance listed ahead of an existing node from drawing the node's address and renumbering it.
+5. Auto-assign remaining instances (no explicit static_ip), in two passes. First, every one of them takes back its own prior-assigned IP if it's still valid for the Network and not reserved by an explicit value from step 3/4. Then each one still without an address draws the next free address from the Network's effective node range (the excluded range, or the pool in `full`) in ascending order, skipping already-taken addresses. Reusing every prior before any draw is what keeps a new instance listed ahead of an existing node from drawing the node's address and renumbering it. An instance that had a prior address on the same Network but draws a new one here (the prior one stopped being reusable) is reported as a move (`ipam.Move`), and the sync refuses it unless the operator opts in (Conflict-resolution summary).
 6. Persist the resulting assignments in the durable store.
 
 Conflict-resolution summary
 - Incoming explicit static_ip vs prior-held IP (different instance): rejected — the sync fails with ErrDuplicate rather than silently relocating the prior holder's address.
 - Incoming explicit static_ip reasserting the same instance's own prior-held IP: accepted, no-op.
+- Auto-assigned instance whose prior-held IP is no longer reusable (a `dhcp.mode` flip to or from `full`, a moved or shrunk node range, a newly carved in-CIDR `dns` address, a `cidr` or `gateway` edit, whether from git or the addressing file): rejected rather than silently renumbered — the sync persists nothing and fails (`server.ErrRenumber`; `POST /sync` answers 409), and the log names each node with its old and new address. The node's seed still has the old address (it writes `static_ip` in every mode until Phase 5), so it must be reflashed once the move is accepted. `POST /sync?allow_renumber=true` accepts it for that one sync, logging the same moves as warnings. The background poller never opts in, so it logs the refusal every `CONFIG_SYNC_INTERVAL` until the operator syncs with the parameter or reverts the change (#632). An instance that changed `network`, or gained an explicit `static_ip`, isn't a renumbering.
 - Incoming explicit static_ip vs incoming explicit static_ip (same IP): reject as a duplicate (error).
 - Prior-held IP vs prior-held IP across separate instances in store should not exist; store consistency should prevent it. On detection, treat as conflict and surface error for operator intervention.
 
@@ -96,6 +97,7 @@ Testing guidance
   - stability: prior-held IP reused when no explicit static_ip,
   - an instance explicitly reasserting its own prior-held IP: accepted, no-op,
   - conflict with prior-held IP owned by a *different* instance: rejected (ErrDuplicate) — the sync fails rather than silently redrawing the prior holder,
+  - an auto-assigned instance whose prior IP stopped being reusable is reported as a move, for each cause; a re-sync that changes nothing reports none,
   - determinism of assignment order.
 - Example test names:
   - TestExplicitStaticIPAcceptedWhenValid

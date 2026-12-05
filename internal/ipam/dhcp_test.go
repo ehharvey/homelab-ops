@@ -37,7 +37,7 @@ func TestAutoAssignSkipsDNSAddress(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			networks := []config.Network{dnsNetwork(mode, rng("10.0.0.52", "10.0.0.55"), config.Range{})}
 			instances := []config.Instance{{Name: "a", Network: "lan"}, {Name: "b", Network: "lan"}, {Name: "c", Network: "lan"}}
-			if err := Assign(networks, instances, nil); err != nil {
+			if _, err := Assign(networks, instances, nil); err != nil {
 				t.Fatalf("Assign: %v", err)
 			}
 			got := []netip.Addr{instances[0].StaticIP, instances[1].StaticIP, instances[2].StaticIP}
@@ -69,7 +69,7 @@ func TestFullDrawsFromPool(t *testing.T) {
 	t.Run("static written, the pool derived", func(t *testing.T) {
 		networks := []config.Network{dnsNetwork(config.DHCPFull, rng("10.0.0.0", "10.0.0.99"), config.Range{})}
 		instances := []config.Instance{{Name: "a", Network: "lan"}}
-		if err := Assign(networks, instances, nil); err != nil {
+		if _, err := Assign(networks, instances, nil); err != nil {
 			t.Fatalf("Assign: %v", err)
 		}
 		if got, want := instances[0].StaticIP, netip.MustParseAddr("10.0.0.100"); got != want {
@@ -79,14 +79,14 @@ func TestFullDrawsFromPool(t *testing.T) {
 	t.Run("explicit static_ip outside the pool", func(t *testing.T) {
 		networks := []config.Network{dnsNetwork(config.DHCPFull, rng("10.0.0.2", "10.0.0.99"), rng("10.0.0.100", "10.0.0.200"))}
 		instances := []config.Instance{{Name: "a", Network: "lan", StaticIP: netip.MustParseAddr("10.0.0.20")}}
-		if err := Assign(networks, instances, nil); !errors.Is(err, ErrOutOfRange) {
+		if _, err := Assign(networks, instances, nil); !errors.Is(err, ErrOutOfRange) {
 			t.Errorf("Assign = %v, want ErrOutOfRange", err)
 		}
 	})
 	t.Run("pool exhausted", func(t *testing.T) {
 		networks := []config.Network{dnsNetwork(config.DHCPFull, config.Range{}, rng("10.0.0.52", "10.0.0.53"))}
 		instances := []config.Instance{{Name: "a", Network: "lan"}, {Name: "b", Network: "lan"}}
-		if err := Assign(networks, instances, nil); !errors.Is(err, ErrPoolExhausted) {
+		if _, err := Assign(networks, instances, nil); !errors.Is(err, ErrPoolExhausted) {
 			t.Errorf("Assign = %v, want ErrPoolExhausted (.53 is carved)", err)
 		}
 	})
@@ -103,11 +103,11 @@ func TestExplicitStaticIPOnDNSAddressAccepted(t *testing.T) {
 	} {
 		t.Run(string(n.DHCPMode()), func(t *testing.T) {
 			instances := []config.Instance{{Name: "dns", Network: "lan", StaticIP: netip.MustParseAddr("10.0.0.53")}}
-			if err := Assign([]config.Network{n}, instances, nil); err != nil {
+			if _, err := Assign([]config.Network{n}, instances, nil); err != nil {
 				t.Fatalf("Assign(static_ip on the dns address): %v", err)
 			}
 			unpinned := []config.Instance{{Name: "dns", Network: "lan"}}
-			if err := Assign([]config.Network{n}, unpinned, instances); err != nil {
+			if _, err := Assign([]config.Network{n}, unpinned, instances); err != nil {
 				t.Fatalf("Assign(unpinned): %v", err)
 			}
 			if unpinned[0].StaticIP == netip.MustParseAddr("10.0.0.53") {
@@ -139,7 +139,7 @@ func TestReservations(t *testing.T) {
 		{Name: "elsewhere", Network: "other", MAC: "02:00:00:00:00:0c"},
 		{Name: "nomac", Network: "lan"},
 	}
-	if err := Assign(networks, instances, nil); err != nil {
+	if _, err := Assign(networks, instances, nil); err != nil {
 		t.Fatalf("Assign: %v", err)
 	}
 	got, err := Reservations("lan", instances)
