@@ -34,6 +34,13 @@ jobs:
       - uses: golangci/golangci-lint-action@v9.3.0
         with:
           version-file: .golangci-lint-version
+      # The diff `make fmt` would apply, from the same golangci-lint image
+      # (#361); it fails when the diff isn't empty. The action above reports a
+      # misformatted file only as a lint issue, and fails on it, so this step
+      # runs after a failure too (not after a cancel), to show the fix.
+      - name: golangci-lint fmt --diff
+        if: ${{ !cancelled() }}
+        run: make fmt-check
       # shellcheck at the version in .shellcheck-version, over every tracked
       # shell script (#418); the runner has Docker.
       - run: make lint-sh
