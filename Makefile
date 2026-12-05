@@ -1,4 +1,4 @@
-.PHONY: build test lint lint-sh lint-docs fmt tidy clean hooks ship lgtm ready wt wt-list wt-gc vendor-incusos docker-build dev validate validate-hardware incusos-base
+.PHONY: build test lint lint-sh lint-yaml lint-docs fmt tidy clean hooks ship lgtm ready wt wt-list wt-gc vendor-incusos docker-build dev validate validate-hardware incusos-base
 
 GO ?= go
 BOOTSTRAP_BIN := bin/bootstrap
@@ -49,7 +49,7 @@ LINT_LOCKED_CMD := sh -c 'docker ps -q --filter "label=$(LINT_LABEL)=$$1" | whil
 	exec docker run --rm --label "$(LINT_LABEL)=$$1" -v "$$2":/app -w /app $(LINT_IMAGE) golangci-lint run ./...' \
 	make-lint "$(LINT_LOCK)" "$(CURDIR)"
 
-lint: lint-sh
+lint: lint-sh lint-yaml
 ifeq ($(LINT_LOCKED),)
 	$(LINT_CMD)
 else
@@ -65,6 +65,17 @@ endif
 # container that reads a few dozen files is cheap beside a running lint.
 lint-sh:
 	SHELLCHECK_IMAGE=$(SHELLCHECK_IMAGE) ./scripts/lint-sh.sh
+
+# Parses the YAML GitHub reads from .github/ (#376): a broken issue template
+# silently drops out of the "New issue" chooser, and a broken workflow fails to
+# load on push, both seen only once pushed. cmd/lint-yaml checks each file
+# parses, repeats no key and is a mapping, naming the file on failure. `make
+# lint` runs it after lint-sh, so it fails before golangci-lint starts. It runs
+# on the host's Go with the gopkg.in/yaml.v3 the module already pins, not in
+# Docker, and doesn't take lint.lock. Set LINT_YAML_FILES to check other files.
+LINT_YAML_FILES ?= $(wildcard .github/ISSUE_TEMPLATE/*.yml .github/ISSUE_TEMPLATE/*.yaml .github/workflows/*.yml .github/workflows/*.yaml)
+lint-yaml:
+	$(GO) run ./cmd/lint-yaml $(LINT_YAML_FILES)
 
 # Proves docs/'s mermaid diagrams actually parse — a broken one renders as an
 # error box on GitHub, which reviewing the source in a diff won't catch (see
