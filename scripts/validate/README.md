@@ -423,6 +423,20 @@ published ports are actually gone. On Compose v5 `down` is already synchronous,
 so the barrier is a no-op there; it exists so the group stays deterministic on
 an older or CI-provided Compose where `down` returns early (#153).
 
+### The validate lock (#368)
+
+Worktrees of one clone share the host's ports, so two worktrees' compose runs
+must not overlap either. `locked.sh <script> [args…]` runs a script (or
+`run.sh`) under `validate.lock` in the shared git dir, the lock every worktree
+of the clone sees; a bare script name means this suite's. It's a script, not
+the bare `flock -o "$(git rev-parse --path-format=absolute --git-common-dir)/validate.lock" …`,
+because a worktree-isolated agent's guard refuses any command that names git.
+Both forms take the same file, so they serialise against each other. Like
+`make lint`'s lock, it says when it's waiting; it keeps `flock -o` (#301), so a
+child that outlives the script doesn't hold the lock; and it exits with the
+script's code, so a SKIP stays 3. Without `flock` it warns and runs unlocked.
+`validate-lock-serialises-worktrees-and-frees-on-exit.sh` proves all of it.
+
 ### The hardware lock (#665)
 
 The `incus` and `incus-vm` scripts share one Incus server, and the `incus-vm`
