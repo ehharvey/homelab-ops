@@ -62,4 +62,6 @@ echo "== 3. Simulated network environment in incus =="
 check "project '$PROJECT' exists" bash -c "incus project list '$REMOTE:' -f csv | cut -d, -f1 | sed 's/ (current)\$//' | grep -qx '$PROJECT'"
 check "network '$NETWORK' exists" bash -c "incus network list '$REMOTE:' --project '$PROJECT' -f csv | cut -d, -f1 | sed 's/ (current)\$//' | grep -qx '$NETWORK'"
 
+record_fail "deliberately broken: #666's check that a validate/hardware failure blocks the merge (never merge this)"
+
 summary
