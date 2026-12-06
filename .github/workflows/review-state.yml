@@ -7,7 +7,7 @@ name: Review state
 # is what updates the labels after it posts a review; make ship,
 # /review-work and /address-feedback run the same script locally.
 #
-# Triggers:
+# Triggers (one PR per run):
 #   - pull_request_review: submitted: a /code-review pass, or a thread reply
 #     (each reply is its own review, #515). edited/dismissed: a review's body
 #     or state changed, which can make it a pass or a verdict or stop it being
@@ -16,22 +16,28 @@ name: Review state
 #     verdict reply, or a --clean-pass comment. edited/deleted: one of those
 #     changed or removed (a mistaken clean pass deleted, say). It fires for
 #     issue comments too, so the job skips anything that isn't a PR.
-#   - pull_request_target: opened/reopened/synchronize: a new PR gets its
-#     labels even when make ship's own sync didn't run or failed, and a push
-#     moves the head, which reopens a clean pass's countdown. edited: a body or
-#     base change, such as a stacked PR retargeted to main once its base
-#     merges, which moves expected passes from the body's issues to GitHub's
-#     closing issues. _target, not pull_request: GitHub documents that
-#     pull_request runs don't start while a PR conflicts with its base, and
-#     this runs the default branch's script anyway (below). GitHub documents
-#     that gap for pull_request only, not for pull_request_review, which has
-#     no _target form; whether a review on a conflicting PR starts a run is
-#     unverified. If it doesn't, the labels catch up at the PR's next comment
-#     or push.
-# Resolving or unresolving a thread starts no run: Actions has no trigger for
-# it (pull_request_review_thread is a webhook event only, and actionlint
-# rejects it). A thread resolved without a reply is synced at the PR's next
-# event.
+#   - pull_request: opened/reopened/synchronize: a new PR gets its labels even
+#     when make ship's own sync didn't run or failed, and a push moves the
+#     head, which reopens a clean pass's countdown. edited: a body or base
+#     change, such as a stacked PR retargeted to main once its base merges,
+#     which moves expected passes from the body's issues to GitHub's closing
+#     issues. pull_request, not its _target form: GitHub blocks that in public
+#     repos (#696). A pull_request run uses the PR's own copy of this
+#     workflow, which adds no exposure: the job has no secrets, only
+#     GITHUB_TOKEN, and a PR from a branch of this repo was pushed by someone
+#     who already holds write access. A fork PR's run gets a read-only token
+#     and no secrets, so its copy gets nothing either; the job skips fork PRs
+#     (pull_request and pull_request_review), whose label writes would only
+#     fail on that token. GitHub gives a run Dependabot starts the same
+#     read-only token, though its branches are in this repo, so the job skips
+#     any event whose actor is dependabot[bot] too. The sweep's dispatch syncs
+#     both.
+#   - workflow_dispatch with a `pr` input: review-state-sweep.yml dispatches
+#     one for each open PR whose labels the events above left stale (a
+#     conflicting PR, a thread resolved without a reply; #696), and an
+#     operator can too: gh workflow run review-state.yml --ref main -f pr=<n>.
+#     It runs main's copy with a write token, so it syncs fork and Dependabot
+#     PRs as well.
 # Everything posts as the operator's account, so the script's own comments
 # (verdicts, --clean-pass) trigger it again. It's idempotent: an unchanged state
 # makes no API writes, so a rerun adds no timeline events. Its label edits use
@@ -42,10 +48,16 @@ name: Review state
 on:
   pull_request_review:
     types: [submitted, edited, dismissed]
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited]
   issue_comment:
     types: [created, edited, deleted]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The PR number to sync
+        required: true
+        type: string
 
 # The least that edits labels. GitHub lists the label endpoints the script
 # calls (create a repo label, add one to and remove one from a PR) under both
@@ -62,22 +74,34 @@ permissions:
 # the right state however many runs it queued. GitHub keeps one pending run
 # per group, so the burst cancels the ones in between, and those show on the
 # PR as cancelled checks: only the latest run counts, which is how /next
-# reads them (.claude/skills/next/next.sh).
+# reads them (.claude/skills/next/next.sh). A dispatched run names its PR in
+# the `pr` input and joins the same group, so every label write for a PR,
+# whatever started it, goes through this one queue. That's why the sweep
+# dispatches here rather than writing labels itself: a writer outside the
+# group could read before a newer review's sync and write after it.
 concurrency:
-  group: review-state-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: review-state-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
   cancel-in-progress: false
 
 jobs:
   sync:
-    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    # Never a non-PR issue's comment, never a fork's PR on a PR or review
+    # event, and never an event Dependabot started (above).
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.actor != 'dependabot[bot]'
+        && (github.event_name != 'issue_comment' || github.event.issue.pull_request)
+        && (github.event_name == 'issue_comment'
+          || github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     steps:
       # The default branch's copy of the script, on every event: a PR's
-      # merge ref is missing while it conflicts with main, and the job never
-      # runs a PR's own code with a write token. The script only reads the
-      # PR as data. A PR that changes the script is synced by its new copy
-      # only from make ship, /review-work and /address-feedback until it
-      # merges.
+      # merge ref is missing while it conflicts with main. The workflow file
+      # is the PR's own copy on a pull_request or pull_request_review event
+      # (the header says why that's no exposure), but the script it runs is
+      # always main's, which only reads the PR as data. A PR that changes the
+      # script is synced by its new copy only from make ship, /review-work
+      # and /address-feedback until it merges.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -87,5 +111,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
         run: ./scripts/review-state.sh "$PR"
