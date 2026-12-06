@@ -38,7 +38,7 @@ test:
 # Worktrees share the lock path, so they reap each other's orphans; a separate
 # clone has its own lock and label value, and is never touched. LINT_LOCKED_CMD
 # takes the lock path as $1 and the checkout as $2, so spaces survive.
-LINT_CMD := docker run --rm -v $(CURDIR):/app -w /app $(LINT_IMAGE) golangci-lint run ./...
+LINT_CMD := docker run --rm -v "$(CURDIR):/app" -w /app $(LINT_IMAGE) golangci-lint run ./...
 LINT_LOCK := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/lint.lock
 LINT_LOCKED := $(and $(shell command -v flock 2>/dev/null),$(filter-out /lint.lock,$(LINT_LOCK)))
 LINT_LABEL := homelab.lint.lock
@@ -79,7 +79,7 @@ lint-docs:
 # upstream submodule in third_party/. It doesn't take lint.lock: it loads no
 # packages or modules, so it is cheap beside a running lint.
 fmt:
-	docker run --rm -v $(CURDIR):/app -w /app $(LINT_IMAGE) golangci-lint fmt
+	docker run --rm -v "$(CURDIR):/app" -w /app $(LINT_IMAGE) golangci-lint fmt
 
 tidy:
 	$(GO) mod tidy
