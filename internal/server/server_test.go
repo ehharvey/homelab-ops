@@ -365,7 +365,7 @@ func TestSyncOnceReturnsDiffToCaller(t *testing.T) {
 		{Name: "new-lan", CIDR: prefix("10.0.2.0/24")}, // added
 	}}
 
-	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now())
+	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("SyncOnce: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestSyncOnceReturnsDiffToCaller(t *testing.T) {
 
 func TestSyncOnceClassifiesErrors(t *testing.T) {
 	t.Run("sync failure wraps ErrSync", func(t *testing.T) {
-		_, err := SyncOnce(context.Background(), fakeSyncer{err: errors.New("clone failed")}, &fakeStore{}, nil, nil, privateRepo, time.Now())
+		_, err := SyncOnce(context.Background(), fakeSyncer{err: errors.New("clone failed")}, &fakeStore{}, nil, nil, privateRepo, time.Now(), SyncOptions{})
 		if !errors.Is(err, ErrSync) {
 			t.Errorf("err = %v, want it to wrap ErrSync", err)
 		}
@@ -395,7 +395,7 @@ func TestSyncOnceClassifiesErrors(t *testing.T) {
 
 	t.Run("store failure wraps ErrStore", func(t *testing.T) {
 		syncer := fakeSyncer{cfg: config.Config{}, sha: "deadbeef"}
-		_, err := SyncOnce(context.Background(), syncer, &fakeStore{replaceErr: errors.New("disk full")}, nil, nil, privateRepo, time.Now())
+		_, err := SyncOnce(context.Background(), syncer, &fakeStore{replaceErr: errors.New("disk full")}, nil, nil, privateRepo, time.Now(), SyncOptions{})
 		if !errors.Is(err, ErrStore) {
 			t.Errorf("err = %v, want it to wrap ErrStore", err)
 		}
@@ -416,7 +416,7 @@ func TestSyncOnceAutoAssignsStaticIP(t *testing.T) {
 	}
 	store := &fakeStore{}
 
-	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now())
+	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("SyncOnce: %v", err)
 	}
@@ -439,7 +439,7 @@ func TestSyncOnceAutoAssignmentIsStableAcrossResyncs(t *testing.T) {
 	}
 	store := &fakeStore{}
 
-	first, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "sha1"}, store, nil, nil, privateRepo, time.Now())
+	first, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "sha1"}, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("first SyncOnce: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestSyncOnceAutoAssignmentIsStableAcrossResyncs(t *testing.T) {
 	store.networks = cfg.Networks
 	store.instances = first.Config.Instances
 
-	second, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "sha2"}, store, nil, nil, privateRepo, time.Now())
+	second, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "sha2"}, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("second SyncOnce: %v", err)
 	}
@@ -482,7 +482,7 @@ func TestSyncOnceExplicitStaticIPConflictsWithPriorAssignedIP(t *testing.T) {
 		},
 	}
 
-	_, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now())
+	_, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 	if !errors.Is(err, ErrIPAM) {
 		t.Fatalf("err = %v, want it to wrap ErrIPAM", err)
 	}
@@ -525,7 +525,7 @@ func TestSyncOnceIPAMFailures(t *testing.T) {
 			cfg := config.Config{Networks: []config.Network{lan}, Instances: tc.instances}
 			store := &fakeStore{}
 
-			_, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now())
+			_, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 			if !errors.Is(err, ErrIPAM) {
 				t.Fatalf("err = %v, want it to wrap ErrIPAM", err)
 			}
@@ -548,7 +548,7 @@ func TestSyncOnceValidationFailure(t *testing.T) {
 
 	t.Run("SyncOnce wraps ErrValidate and skips Replace", func(t *testing.T) {
 		store := &fakeStore{}
-		_, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now())
+		_, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 		if !errors.Is(err, ErrValidate) {
 			t.Fatalf("err = %v, want it to wrap ErrValidate", err)
 		}
@@ -603,7 +603,7 @@ func TestServiceSyncSerializesCalls(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := svc.Sync(context.Background(), time.Now()); err != nil {
+			if _, err := svc.Sync(context.Background(), time.Now(), SyncOptions{}); err != nil {
 				t.Errorf("Sync: %v", err)
 			}
 		}()
@@ -618,7 +618,7 @@ func TestServiceSyncSerializesCalls(t *testing.T) {
 func TestSyncOnceNilStoreSkipsReplace(t *testing.T) {
 	cfg := config.Config{Networks: []config.Network{{Name: "dev-lan"}}}
 
-	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, nil, nil, nil, privateRepo, time.Now())
+	res, err := SyncOnce(context.Background(), fakeSyncer{cfg: cfg, sha: "deadbeef"}, nil, nil, nil, privateRepo, time.Now(), SyncOptions{})
 	if err != nil {
 		t.Fatalf("SyncOnce with nil store: %v", err)
 	}
@@ -999,7 +999,7 @@ func TestSyncOnceRejectsInvalidApp(t *testing.T) {
 	syncer := fakeSyncer{cfg: cfg, sha: "deadbeef"}
 	store := &fakeStore{}
 
-	_, err := SyncOnce(context.Background(), syncer, store, nil, nil, privateRepo, time.Now())
+	_, err := SyncOnce(context.Background(), syncer, store, nil, nil, privateRepo, time.Now(), SyncOptions{})
 	if !errors.Is(err, ErrValidate) {
 		t.Fatalf("SyncOnce error = %v, want ErrValidate", err)
 	}

@@ -135,6 +135,18 @@ func DetectDuplicates(instances []config.Instance) error {
 	return nil
 }
 
+// Move is an auto-assigned Instance (no static_ip in the incoming config)
+// that Assign gave a different address on the same Network than the prior
+// snapshot did: its prior address stopped being reusable (no longer in the
+// node range, or now carved), so it drew a new one. The node's flashed seed
+// still has From until it is reflashed (docs/Ipam.md). An Instance that
+// changed network is not a Move: the operator moved it on purpose.
+type Move struct {
+	Instance string
+	Network  string
+	From, To netip.Addr
+}
+
 // Assign validates every explicit instances[i].StaticIP against its network
 // and fills in the rest by drawing from that network's usable pool, mutating
 // instances in place. prior is the previously persisted snapshot (e.g. from
@@ -142,9 +154,51 @@ func DetectDuplicates(instances []config.Instance) error {
 // address keeps it across re-syncs rather than getting a different address
 // each cycle — auto-assignment is reuse-then-fill, not pure next-free.
 //
+// It reports the auto-assigned instances that couldn't keep their prior
+// address as Moves, in instances' order, alongside any error (with an error,
+// the ones assigned before the failure). Whether a move is acceptable is the
+// caller's policy, not this package's: internal/server refuses them unless
+// the operator opts in (#632).
+//
 // Duplicate or out-of-range explicit static_ips, and pool exhaustion, are all
 // hard failures: callers should not persist cfg if Assign returns an error.
-func Assign(networks []config.Network, instances []config.Instance, prior []config.Instance) error {
+func Assign(networks []config.Network, instances []config.Instance, prior []config.Instance) ([]Move, error) {
+	auto := make([]int, 0, len(instances))
+	for i, inst := range instances {
+		if !inst.StaticIP.IsValid() {
+			auto = append(auto, i)
+		}
+	}
+	err := assign(networks, instances, prior)
+	return moves(auto, instances, prior), err
+}
+
+// moves returns a Move for each instances[i], i in auto, whose prior
+// snapshot entry is on the same network with a different address. The check
+// is generic, not per cause: whatever made the prior address unusable (a
+// dhcp.mode flip to or from full, a moved or shrunk node range, a carved dns
+// address, a cidr or gateway edit), the node moved.
+func moves(auto []int, instances, prior []config.Instance) []Move {
+	priorByName := make(map[string]config.Instance, len(prior))
+	for _, inst := range prior {
+		if inst.StaticIP.IsValid() {
+			priorByName[inst.Name] = inst
+		}
+	}
+	var out []Move
+	for _, i := range auto {
+		inst := instances[i]
+		old, ok := priorByName[inst.Name]
+		if !ok || old.Network != inst.Network || !inst.StaticIP.IsValid() || old.StaticIP == inst.StaticIP {
+			continue
+		}
+		out = append(out, Move{Instance: inst.Name, Network: inst.Network, From: old.StaticIP, To: inst.StaticIP})
+	}
+	return out
+}
+
+// assign is Assign without the move report.
+func assign(networks []config.Network, instances []config.Instance, prior []config.Instance) error {
 	if err := DetectDuplicates(instances); err != nil {
 		return err
 	}
@@ -236,7 +290,9 @@ func Assign(networks []config.Network, instances []config.Instance, prior []conf
 		}
 	}
 
-	// Pass 3: draw the next free address for the rest.
+	// Pass 3: draw the next free address for the rest. An instance with a
+	// prior address on this network draws here only when that address
+	// stopped being reusable; Assign reports it as a Move.
 	for i := range instances {
 		inst := &instances[i]
 		if inst.StaticIP.IsValid() {
