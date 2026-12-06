@@ -220,7 +220,8 @@ jobs:
             This PR was opened with `GITHUB_TOKEN`, so no workflow ran on it and
             its required checks are missing. Before merging, run
             `make incusos-base` on this branch, re-run the validate scripts
-            that use the image, then push to the branch (an amend is enough)
+            that use the image with `VALIDATE_OS=incusos` (they skip without
+            it), then push to the branch (an amend is enough)
             so the checks run. After the merge, every checkout's `[base-image]`
             checks skip until `make incusos-base` has cached the new version.
           labels: dependencies

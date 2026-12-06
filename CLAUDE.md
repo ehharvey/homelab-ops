@@ -147,6 +147,13 @@ relevant one before calling related work done. Two families:
   `docker compose` stack (web + a throwaway git remote in `dev/git-fixture`)
   and assert against its HTTP API and logs — needs Docker.
 
+The IncusOS/Incus scripts are **opt-in** (#605): a script whose `os:`
+(`run.sh --describe`) isn't `any`, and every `incus`/`incus-vm` script, skips
+under `host-os` unless you set `VALIDATE_OS=incusos`. That's the whole
+Bootstrap/Phase-0 family and several web-app scripts (the seed and image
+routes). On a change that touches them, a `host-os` SKIP isn't proof: rerun
+with the flag. `make validate-hardware` sets it itself.
+
 Scripts are named for the **behaviour they prove**, not the issue that
 prompted them (#138) — an issue number ages into meaninglessness, and the
 originating issue is recorded in each file's header comment instead. The

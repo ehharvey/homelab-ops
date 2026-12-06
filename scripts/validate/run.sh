@@ -8,7 +8,7 @@
 #   run.sh --list --group compose                 names only
 #   run.sh --list --group compose --json          CI's job list
 #   run.sh --describe                             the prerequisite matrix
-#   VALIDATE_OS=incusos run.sh                    the host-OS backend (default incusos)
+#   VALIDATE_OS=incusos run.sh                    the host-OS backend (opt-in; unset: none, #605)
 #
 # Groups come from each script's own VALIDATE_GROUP declaration, read via
 # --describe, rather than a list maintained here. A suite whose coverage depends
@@ -20,10 +20,13 @@
 # couldn't run", which always outranks "everything that ran, passed".
 #
 # An unknown VALIDATE_OS exits 2 here, once, before any script is asked
-# anything; lib.sh holds the list of known backends (#486).
+# anything; lib.sh holds the list of known backends (#486). Unset or empty is
+# no backend (#605): only scripts declared os "any" run, and none in group
+# incus or incus-vm, which need VALIDATE_OS=incusos.
 #
 # A run that would start an incus/incus-vm script the VALIDATE_OS gate lets run
 # takes the hardware lock on the Incus server first (#665, lib-hardware-lock.sh).
+# With no VALIDATE_OS none of them runs, so the lock's remote is never contacted.
 # Held by another: no script starts, the holder is named, exit 2. A caller that
 # holds it says so with VALIDATE_HARDWARE_LOCK_HELD=<generation>. Remote
 # unreachable: a note, and the run goes ahead without it. Any other Incus error
@@ -97,7 +100,8 @@ in_group() {
 }
 
 # NEEDS_LOCK: some selected script drives the shared Incus server and would
-# run, not skip, under VALIDATE_OS (validate_os_supports, the gate's own rule).
+# run, not skip, under VALIDATE_OS (validate_os_supports given its os and group,
+# the gate's own rule; false for every incus/incus-vm script unless incusos).
 SCRIPTS=()
 NEEDS_LOCK=0
 for f in "$SUITE_DIR"/*.sh; do
@@ -113,7 +117,7 @@ for f in "$SUITE_DIR"/*.sh; do
 	SCRIPTS+=("$f")
 	case "$g" in
 	incus | incus-vm)
-		validate_os_supports "$(describe_field "$desc" os)" && NEEDS_LOCK=1
+		validate_os_supports "$(describe_field "$desc" os)" "$g" && NEEDS_LOCK=1
 		;;
 	esac
 done

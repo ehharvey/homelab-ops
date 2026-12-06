@@ -12,13 +12,13 @@ each file's header comment and in its `VALIDATE_PROVES` declaration.
 
 ```
 make validate                     # the unattended subset — CI's intended entry point
-make validate-hardware            # needs the Incus remote and a real VM boot
+make validate-hardware            # needs the Incus remote and a real VM boot; sets VALIDATE_OS=incusos
 make incusos-base                 # once per host: fetch the IncusOS base image they use
 
 ./scripts/validate/run.sh --group compose
 ./scripts/validate/run.sh --describe            # the prerequisite matrix, live
 ./scripts/validate/run.sh --list --group compose --json
-VALIDATE_OS=incusos make validate                # the host-OS backend; unset means incusos
+VALIDATE_OS=incusos make validate                # opt in to the IncusOS scripts; unset means no backend
 ```
 
 Any script also runs standalone and takes the same flags:
@@ -104,9 +104,12 @@ prior check already failed, so this couldn't run" — a cascade, not a missing
 prerequisite. `opt-in` is a `github`-group script declining to write to the
 real repository because nobody asked it to (`VALIDATE_GITHUB_WRITES=1`, see
 [Groups](#groups)); `lib.sh`'s `require_github_writes` raises it. `host-os` is
-a whole script skipped because `VALIDATE_OS` names a backend it doesn't declare
-([below](#the-host-os-backend-validate_os-486)); `lib.sh` raises it, so the
-grep below doesn't find it.
+a whole script skipped because `VALIDATE_OS` names a backend it doesn't declare,
+or names none (unset, the default) and the script isn't declared `any`, or the
+script is in group `incus`/`incus-vm` and `VALIDATE_OS` isn't `incusos`
+([below](#the-host-os-backend-validate_os-486)). On an Incus-touching change a
+`host-os` skip is not proof: rerun with `VALIDATE_OS=incusos`. `lib.sh` raises
+it, so the grep below doesn't find it.
 
 Enumerate them from the scripts rather than trusting this list:
 
@@ -213,7 +216,8 @@ lxc/incus-os cut a new tag.
 with `GITHUB_TOKEN`, and a `GITHUB_TOKEN` push triggers no workflows. So it
 arrives without the required checks (`build-test`, `lint`, `docker-smoke`,
 `one-commit`) and stays blocked. To land one: check out the branch, run
-`make incusos-base` and the scripts that use the image, then push to the branch
+`make incusos-base` and the scripts that use the image with
+`VALIDATE_OS=incusos` (without it they skip, #605), then push to the branch
 (amending the commit is enough). This is a known limitation and it is accepted:
 a pin refresh is meant to be a conscious act (§21), not something that merges
 itself.
@@ -264,9 +268,9 @@ workflow file as it exists on the dispatched ref, so only branches that
 contain the guard are protected. Don't dispatch from a branch cut before it.
 
 **The rejections are tested.**
-`incusos-base-fetch-rejects-untrusted-or-corrupt.sh` (group `none`, so it is
-part of `make validate`) drives the fetch script through each link of that
-chain failing: a manifest with one digit flipped, one served unsigned, one
+`incusos-base-fetch-rejects-untrusted-or-corrupt.sh` (group `none` and
+`os: incusos`, so it is part of `VALIDATE_OS=incusos make validate`) drives the
+fetch script through each link of that chain failing: a manifest with one digit flipped, one served unsigned, one
 signed under a foreign root, three shapes of "under the root but not through
 the Update CA", an `.img.gz` with the wrong sha256, a manifest replayed for
 another version, a download that isn't gzip, and a cached image that no longer
@@ -292,12 +296,26 @@ being copied per OS: names stay behavioural (#138), and every backend passes the
 same set (`docs/Decisions.md` §31).
 
 ```
-make validate                                     # unset: incusos
+make validate                                     # unset: no backend; IncusOS scripts skip
+VALIDATE_OS=incusos make validate                 # opt in: they run, and must
 VALIDATE_OS=incusos ./scripts/validate/node-boots-and-trusts-bootstrap-cert.sh
 ```
 
-- **Unset or empty** means `incusos`, so `make validate`,
-  `make validate-hardware` and CI run exactly as before.
+The backend is **opt-in** (#605). The Incus runtime is parked
+(`docs/Decisions.md` §31), so nothing pays for its scripts unless it asks.
+
+- **Unset or empty** means no backend. Only scripts declared `any` run, and
+  none in group `incus` or `incus-vm`; every other script skips as a whole
+  under `host-os`. The opted-out scripts still show in `--describe` and
+  `--list`, with their `group` and `os`.
+- **`VALIDATE_OS=incusos`** opts in: every script runs exactly as it did when
+  `incusos` was the default. `make validate-hardware` sets it itself, unless
+  the caller set `VALIDATE_OS` to something else.
+- **Groups `incus` and `incus-vm` need `VALIDATE_OS=incusos`**, even for a
+  script declared `any`: they need a real Incus, which is just as parked.
+  `lib.sh`'s `validate_os_supports` holds this rule, and `run.sh` asks it
+  before taking the [hardware lock](#the-hardware-lock-665), so a run with no
+  backend never contacts the lock's remote.
 - **An unknown value** is a usage error: exit `2` before any work, `--describe`
   included, naming the known backends (`VALIDATE_KNOWN_OS` in `lib.sh`, which
   lists `incusos` only). `run.sh` checks it once, up front. A typo never passes
@@ -306,7 +324,12 @@ VALIDATE_OS=incusos ./scripts/validate/node-boots-and-trusts-bootstrap-cert.sh
   any work, as one `SKIP` tagged `host-os` (exit `3`). Under `--strict` it is a
   failure unless `--allow-skip host-os` blesses it, which is how a run says
   "every backend passes the same set": allow it only while a backend is being
-  brought up.
+  brought up. `make validate` allows it only when `VALIDATE_OS` is empty, so a
+  default run stays green while `VALIDATE_OS=incusos make validate`, and any
+  future backend's, stays strict.
+
+On an Incus-touching change, a `host-os` skip proves nothing: rerun the
+scripts that cover it with `VALIDATE_OS=incusos`.
 
 Each script declares what it supports next to its other declarations:
 
@@ -318,10 +341,11 @@ VALIDATE_SUPPORTED_OS="any"       # it exercises no host OS: the ship tooling, t
 A script that renders a seed, builds or boots an image, or talks to a node's
 Incus lists backends; one that would run the same whatever the nodes run says
 `any`. The declaration isn't read from the environment, and a script that
-leaves it out gets `incusos`, so a forgotten line skips under a new backend
-rather than passing without proving anything.
+leaves it out gets `incusos`, so a forgotten line skips under a new backend, or
+none, rather than passing without proving anything.
 `harness-rejects-unknown-os-and-skips-unsupported.sh` proves both exit paths
-with a fake backend, and that every script declares only `any` or known
+with a fake backend, the no-backend default and the group gate, the
+`make validate` allow-list, and that every script declares only `any` or known
 backends.
 
 ## Prerequisite matrix
@@ -345,8 +369,8 @@ a failure.
 |---|---|---|
 | `none` | Go only; `incusos-base-fetch-rejects-untrusted-or-corrupt.sh` instead needs `curl`, `openssl`, `jq`, `gzip`, `sha256sum` (no network), `ship-squashes-and-rebases-onto-main.sh` only `git` (local repos, a stub `gh`), `finding-hook-records-noticed-bullets.sh` and `file-findings-holds-non-bugs-at-proposed-cap.sh` need `jq`, `flock`, `git` (the latter a stub `gh`), `ready-queue-skips-done-when-without-proof.sh` and `repo-hygiene-flags-issue-state-drift.sh` need `jq`, `git` (a stub `gh`), `hardware-queue-runs-trusted-prs-one-at-a-time.sh` `git`, `jq`, `flock`, `setsid`, `timeout`, `make` (local repos, a stub `gh`, `incus`, lock and suite), `worktree-push-runs-its-own-pre-push-hook.sh` needs `git`, `timeout` (local repos), `commit-identity-guard-refuses-other-addresses.sh` only `git` (local repos), `backfill-refuses-non-adjacent-unit.sh` `git`, `jq` (a local repo, no GitHub), `commit-msg-no-closes-checks-sections-only.sh` nothing (stdin), and `secureboot-keys-sign-and-verify-a-test-binary.sh` `openssl`, plus sbsigntool and efitools (skipped, tagged `secureboot-tools`, without them; the devcontainer installs both) | yes |
 | `compose` | Docker, `docker compose`, `jq` (`lib-compose.sh`'s port guard); `compose-refuses-unlisted-host-port.sh` also `python3`, `ss`; `cli-builds-install-media-from-downloaded-seed.sh` also `blkid`, and `flasher-tool` for its local-build checks (skipped, tagged `flasher-tool`, without it) | yes |
-| `incus` | an Incus remote **or** a readable/writable Incus unix socket, `jq`; `agent-self-upgrades-blue-green-without-gap.sh` also `go` and `docker` (it builds the agent and fixture images); `hardware-lock-admits-one-holder-and-recovers-from-a-dead-one.sh` an Incus remote through the `incus` CLI, `timeout`, `make` | no — needs the host; [the hardware queue](#the-hardware-queue-664) runs it on PRs |
-| `incus-vm` | an Incus remote, the pinned base images, a real VM boot, the IncusOS base image (`make incusos-base`, or `INCUSOS_BASE_IMAGE`) | no — needs the host; [the hardware queue](#the-hardware-queue-664) runs it on PRs |
+| `incus` | `VALIDATE_OS=incusos` (opt-in, #605); an Incus remote **or** a readable/writable Incus unix socket, `jq`; `agent-self-upgrades-blue-green-without-gap.sh` also `go` and `docker` (it builds the agent and fixture images); `hardware-lock-admits-one-holder-and-recovers-from-a-dead-one.sh` an Incus remote through the `incus` CLI, `timeout`, `make` | no — needs the host; [the hardware queue](#the-hardware-queue-664) runs it on PRs |
+| `incus-vm` | `VALIDATE_OS=incusos` (opt-in, #605); an Incus remote, the pinned base images, a real VM boot, the IncusOS base image (`make incusos-base`, or `INCUSOS_BASE_IMAGE`) | no — needs the host; [the hardware queue](#the-hardware-queue-664) runs it on PRs |
 | `github` | `VALIDATE_GITHUB_WRITES=1` for every script, since each writes to the real repository: throwaway `validate-<n>/*` branches and PRs, always closed and deleted by the script, and (`bump-workflow-opens-pin-only-pr.sh`) two dispatches of `bump-incusos.yml`. Without it, and always under CI (`CI` or `GITHUB_ACTIONS` set), each skips (`[opt-in]`, exit 3) before any `gh` call (`require_github_writes`, #311), so a bare `run.sh` writes nothing. Also authenticated `gh` with repo admin (`amended-commit-reships-to-open-pr.sh` and `ship-copies-issue-details-into-commit.sh` open and close a real PR, the latter also reading two closed issues, `FIXTURE_ISSUE` and `OTHER_ISSUE`) | never — opens real PRs, would recurse |
 
 `run.sh` derives these from the scripts themselves rather than a list kept here,
@@ -435,9 +459,10 @@ arbiter).
 **Who takes it.** `run.sh` does, when it is about to run scripts (not `--list`
 or `--describe`) and at least one selected `incus`/`incus-vm` script would run
 under `VALIDATE_OS` rather than skip at the gate. That covers
-`make validate-hardware` and any `run.sh --group incus…`. Other groups, and a
-run whose Incus scripts would all skip, neither take it nor contact the
-remote. **A single script run directly does not take it**, so
+`make validate-hardware` and any `VALIDATE_OS=incusos run.sh --group incus…`.
+Other groups, and a run whose Incus scripts would all skip, neither take it
+nor contact the remote; with `VALIDATE_OS` unset every `incus`/`incus-vm`
+script skips (#605), so such a run never does. **A single script run directly does not take it**, so
 `./scripts/validate/node-boots-and-trusts-bootstrap-cert.sh` can still collide
 with a run; go through `run.sh` when someone else might be using the host.
 

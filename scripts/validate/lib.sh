@@ -52,23 +52,31 @@ VALIDATE_DURATION="${VALIDATE_DURATION:-}"
 # Host-OS backends (#486, docs/Decisions.md §31). Every backend passes the same
 # behaviour-named scripts, so the backend is a parameter, not a script name.
 #
-#   VALIDATE_OS            the backend under test, from the environment. Unset
-#                          or empty means incusos, so today's runs are unchanged.
-#   VALIDATE_KNOWN_OS      the backends the harness knows. Anything else in
+#   VALIDATE_OS            the backend under test, from the environment, and
+#                          opt-in (#605). Unset or empty means no backend: only
+#                          scripts declared "any" run, and none in group incus
+#                          or incus-vm. The Incus runtime is parked (§31), so
+#                          its scripts run only when asked: VALIDATE_OS=incusos.
+#   VALIDATE_KNOWN_OS      the backends the harness knows. Any other non-empty
 #                          VALIDATE_OS is a usage error: exit 2, naming these.
 #   VALIDATE_SUPPORTED_OS  a declaration, like VALIDATE_GROUP: the backends a
 #                          script proves its behaviour on, space-separated, or
 #                          "any" when it doesn't exercise a host OS at all (the
-#                          ship tooling, the web app's own routes). A known
-#                          backend it doesn't list is a SKIP tagged host-os.
+#                          ship tooling, the web app's own routes). A backend
+#                          it doesn't list, or no backend, is a SKIP tagged
+#                          host-os.
+#
+# Groups incus and incus-vm need a real Incus, so their scripts need
+# VALIDATE_OS=incusos even when they declare "any" (validate_os_supports).
 #
 # The declaration is not read from the environment, so exporting it can't make
 # a script claim a backend it doesn't run. A script that doesn't declare gets
 # incusos, the one backend every script was written against: forgetting the
-# line skips under a new backend rather than passing without proving anything.
+# line skips under any other backend, or none, rather than passing without
+# proving anything.
 # ---------------------------------------------------------------------------
 VALIDATE_KNOWN_OS=(incusos)
-VALIDATE_OS="${VALIDATE_OS:-incusos}"
+VALIDATE_OS="${VALIDATE_OS:-}"
 VALIDATE_SUPPORTED_OS="incusos"
 
 # ---------------------------------------------------------------------------
@@ -616,11 +624,13 @@ validate_describe() {
 	echo "os:       $VALIDATE_SUPPORTED_OS"
 }
 
-# validate_os_known — 0 when VALIDATE_OS names a backend in VALIDATE_KNOWN_OS.
-# Otherwise it prints the usage error, naming the known backends, and returns
-# 2 for the caller to exit with. run.sh calls it too, to fail once up front.
+# validate_os_known — 0 when VALIDATE_OS is empty (no backend, #605) or names
+# a backend in VALIDATE_KNOWN_OS. Otherwise it prints the usage error, naming
+# the known backends, and returns 2 for the caller to exit with. run.sh calls
+# it too, to fail once up front.
 validate_os_known() {
 	local os
+	[ -z "$VALIDATE_OS" ] && return 0
 	for os in "${VALIDATE_KNOWN_OS[@]}"; do
 		[ "$VALIDATE_OS" = "$os" ] && return 0
 	done
@@ -628,26 +638,50 @@ validate_os_known() {
 	return 2
 }
 
-# validate_os_supports <supported> — 0 when a script declaring <supported> (its
-# VALIDATE_SUPPORTED_OS, the --describe "os:" field) runs under VALIDATE_OS
-# rather than skipping as a whole. The one copy of that rule: the gate below
-# uses it, and so does run.sh, to decide whether a run needs the hardware lock
-# (#665).
+# validate_os_supports <supported> <group> — 0 when a script declaring
+# <supported> (its VALIDATE_SUPPORTED_OS, the --describe "os:" field) in group
+# <group> runs under VALIDATE_OS rather than skipping as a whole. The one copy
+# of that rule: the gate below uses it, and so does run.sh, to decide whether
+# a run needs the hardware lock (#665), so a run with no backend never
+# contacts the lock's remote.
+#
+#   - Groups incus and incus-vm need a real Incus: they run only under
+#     VALIDATE_OS=incusos, whatever the script declares (#605).
+#   - Otherwise "any" runs under every backend and under none, and a named
+#     backend runs only where the script lists it.
 validate_os_supports() {
+	case "$2" in
+	incus | incus-vm) [ "$VALIDATE_OS" = incusos ] || return 1 ;;
+	esac
 	case " $1 " in
-	*" any "* | *" $VALIDATE_OS "*) return 0 ;;
+	*" any "*) return 0 ;;
+	esac
+	[ -n "$VALIDATE_OS" ] || return 1
+	case " $1 " in
+	*" $VALIDATE_OS "*) return 0 ;;
 	esac
 	return 1
 }
 
 # _validate_os_gate — after the flags are parsed, so --strict and --allow-skip
-# govern the skip: a script that doesn't support the backend under test skips
-# as a whole, before any work, and exits through summary (3, or 1 under
-# --strict unless host-os is allowed).
+# govern the skip: a script that doesn't run under the backend under test, or
+# under none, skips as a whole, before any work, and exits through summary (3,
+# or 1 under --strict unless host-os is allowed). Every reason shares the
+# host-os tag, so one --allow-skip covers them all.
 _validate_os_gate() {
-	validate_os_supports "$VALIDATE_SUPPORTED_OS" && return 0
-	skip_check "$(basename "${BASH_SOURCE[-1]}") on VALIDATE_OS=$VALIDATE_OS" host-os \
-		"the script supports only: $VALIDATE_SUPPORTED_OS"
+	local name on reason
+	validate_os_supports "$VALIDATE_SUPPORTED_OS" "$VALIDATE_GROUP" && return 0
+	name=$(basename "${BASH_SOURCE[-1]}")
+	on="on VALIDATE_OS=$VALIDATE_OS"
+	[ -n "$VALIDATE_OS" ] || on="with no VALIDATE_OS"
+	if [[ "$VALIDATE_GROUP" =~ ^(incus|incus-vm)$ && "$VALIDATE_OS" != incusos ]]; then
+		reason="group $VALIDATE_GROUP needs a real Incus; opt in with VALIDATE_OS=incusos"
+	elif [ -z "$VALIDATE_OS" ]; then
+		reason="no host-OS backend is selected; the script supports only: $VALIDATE_SUPPORTED_OS (opt in by setting VALIDATE_OS to one of them)"
+	else
+		reason="the script supports only: $VALIDATE_SUPPORTED_OS"
+	fi
+	skip_check "$name $on" host-os "$reason"
 	summary
 }
 

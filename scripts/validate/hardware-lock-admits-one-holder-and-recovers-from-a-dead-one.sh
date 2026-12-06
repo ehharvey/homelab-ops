@@ -24,16 +24,20 @@
 #   5. Of several concurrent takeovers of a dead holder, exactly one wins.
 #   6. After several cycles at most two lock profiles exist: the newest two.
 #   7. A holder sent SIGTERM releases the lock once its command has ended.
-#   8. run.sh, on a copy of the harness with stub scripts: while the lock is
-#      held it starts no script, names the holder and exits 2, and so does the
-#      real `make validate-hardware`; VALIDATE_HARDWARE_LOCK_HELD naming the
-#      current generation lets the holder's own run through, and naming another
-#      doesn't; --list, --describe, other groups and a run whose incus scripts
-#      all skip under VALIDATE_OS never contact the lock's remote, while an
-#      unreachable remote is a note, not a refusal; of two runs started
-#      together, one runs and the other is refused. The real `make` call runs
-#      only once r1 is seen still holding the lock, with a stale period it
-#      can't reach inside its timeout, so it can never start the real suite.
+#   8. run.sh, on a copy of the harness with stub scripts, under
+#      VALIDATE_OS=incusos: while the lock is held it starts no script, names
+#      the holder and exits 2, and so does the real `make validate-hardware`
+#      with VALIDATE_OS unset (it opts in to incusos itself, #605);
+#      VALIDATE_HARDWARE_LOCK_HELD naming the current generation lets the
+#      holder's own run through, and naming another doesn't; --list,
+#      --describe, other groups and a run whose incus scripts all skip under
+#      VALIDATE_OS never contact the lock's remote, nor does a run with
+#      VALIDATE_OS unset, whose incus-group "any" scripts skip under host-os
+#      (#605), while an unreachable remote is a note, not a refusal; of two
+#      runs started together, one runs and the other is refused. The real
+#      `make` call runs only once r1 is seen still holding the lock, with a
+#      stale period it can't reach inside its timeout, so it can never start
+#      the real suite.
 #   9. A parallel run.sh (--jobs 2) sent SIGINT ends its running scripts and
 #      waits for them before it exits and releases the lock.
 #  10. An Incus error that isn't an unreachable remote (here a project that
@@ -57,7 +61,7 @@ SUITE="$ROOT_DIR/scripts/validate"
 # shellcheck source=scripts/validate/lib.sh
 . "$SUITE/lib.sh"
 
-VALIDATE_PROVES="the hardware lock on the Incus server admits one holder, names it to the refused, frees on release, recovers from a SIGKILLed holder, and gates run.sh and make validate-hardware (#665)"
+VALIDATE_PROVES="the hardware lock on the Incus server admits one holder, names it to the refused, frees on release, recovers from a SIGKILLed holder, and gates run.sh and make validate-hardware (#665); with no VALIDATE_OS, run.sh skips the incus groups without contacting it (#605)"
 VALIDATE_GROUP="incus"
 VALIDATE_NEEDS="an Incus remote (the incus CLI), jq, timeout, make"
 VALIDATE_DURATION="~1.5m"
@@ -296,6 +300,12 @@ echo "== 8. run.sh takes the lock, and only when it must =="
 # hardware scripts: stub-hw is group incus; stub-gated is group incus-vm but
 # supports no backend VALIDATE_OS can name, so the gate skips it; stub-none is
 # group none.
+#
+# The incus groups run only under VALIDATE_OS=incusos (#605). This script only
+# gets here under it, but the run.sh calls below that should take the lock say
+# so themselves rather than lean on what the caller exported; the ones proving
+# the opposite unset it.
+export VALIDATE_OS=incusos
 COPY="$WORK/suite"
 MARKS="$WORK/marks"
 mkdir -p "$COPY" "$MARKS"
@@ -347,9 +357,11 @@ r1_holds() {
 	[ "$(profile_key 11 user.heartbeat)" != "$hb" ]
 }
 if r1_holds; then
-	out="$(VALIDATE_HARDWARE_LOCK_STALE=600 timeout 120 make -C "$ROOT_DIR" --no-print-directory validate-hardware 2>&1)"
+	# With VALIDATE_OS unset: the target opts in to incusos itself (#605), so
+	# it still needs, and asks for, the lock.
+	out="$(env -u VALIDATE_OS VALIDATE_HARDWARE_LOCK_STALE=600 timeout 120 make -C "$ROOT_DIR" --no-print-directory validate-hardware 2>&1)"
 	rc=$?
-	check_eq "while held, make validate-hardware exits 2" 2 "$rc"
+	check_eq "while held, make validate-hardware (VALIDATE_OS unset) exits 2" 2 "$rc"
 	check "and names the holder" grep -q "held: $BASE-11 by " <<<"$out"
 	check "and starts no script" lacks "$out" "^======== "
 else
@@ -380,6 +392,14 @@ nolock 0 --describe --group incus,incus-vm
 nolock 0 --group none
 check_eq "and --group none ran its script" 1 "$(marks stub-none)"
 nolock 3 --group incus-vm
+# With no VALIDATE_OS (#605), an incus-group script skips under host-os even
+# when it declares "any", so the run has nothing to lock for.
+out="$(env -u VALIDATE_OS VALIDATE_INCUS_REMOTE=validate-hwlock-no-such-remote "$COPY/run.sh" --group incus 2>&1)"
+rc=$?
+check_eq "with VALIDATE_OS unset, run.sh --group incus exits 3" 3 "$rc"
+check "and never contacts the lock" lacks "$out" "hardware lock"
+check "and its incus-group \"any\" scripts skip under host-os" grep -q "^SKIP: stub-hw.sh .*\[host-os\]" <<<"$out"
+check_eq "and starts no script" 1 "$(marks stub-hw)"
 out="$(VALIDATE_INCUS_REMOTE=validate-hwlock-no-such-remote "$COPY/run.sh" --group incus 2>&1)"
 rc=$?
 check_eq "with the lock's remote unreachable, run.sh --group incus still runs" 0 "$rc"
