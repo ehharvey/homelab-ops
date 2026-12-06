@@ -1,9 +1,12 @@
 [submodule "third_party/incus-os"]
 	path = third_party/incus-os
 	url = https://github.com/lxc/incus-os
-	# Sparse: only incus-osd/api (+ repo-root files, e.g. COPYING) is checked
-	# out. After `git submodule update --init`, run:
+	# Sparse: incus-osd/ and doc/ (+ repo-root files, e.g. COPYING) are
+	# checked out. After `git submodule update --init`, run:
 	#   git -C third_party/incus-os sparse-checkout init --cone
-	#   git -C third_party/incus-os sparse-checkout set incus-osd/api
-	# See scripts/vendor-incusos.sh, which copies the structs this project
-	# actually uses into internal/third_party/incusos/.
+	#   git -C third_party/incus-os sparse-checkout set incus-osd doc
+	# scripts/vendor-incusos.sh copies only from incus-osd/api: the structs
+	# this project actually uses, into internal/third_party/incusos/. The
+	# rest of incus-osd/ (internal/, cmd/) and doc/ are there so the upstream
+	# paths that docs/ and internal/ cite can be checked at the pinned commit;
+	# scripts/validate/incusos-submodule-covers-cited-paths.sh proves they are.

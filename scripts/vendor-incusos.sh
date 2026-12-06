@@ -25,7 +25,7 @@ DST="internal/third_party/incusos"
 
 if [ ! -f "$SRC_API/system_network.go" ]; then
   echo "error: $SRC_API/system_network.go not found." >&2
-  echo "Run: git submodule update --init && git -C $SUBMODULE_DIR sparse-checkout init --cone && git -C $SUBMODULE_DIR sparse-checkout set incus-osd/api" >&2
+  echo "Run: git submodule update --init && git -C $SUBMODULE_DIR sparse-checkout init --cone && git -C $SUBMODULE_DIR sparse-checkout set incus-osd doc" >&2
   exit 1
 fi
 
