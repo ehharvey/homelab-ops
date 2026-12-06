@@ -77,6 +77,63 @@ func TestValidateNetworkIssues(t *testing.T) {
 	}
 }
 
+// TestValidateRejectsNonIPv4CIDR: IPAM is IPv4-only, so a cidr it would reject
+// at sync is rejected here instead (#631), once, at networks[i].cidr: neither
+// the network's other address checks nor an instance's static_ip checks add
+// to it. ValidateUnresolved shares the check.
+func TestValidateRejectsNonIPv4CIDR(t *testing.T) {
+	tests := []struct {
+		name      string
+		net       Network
+		instances []Instance
+		wantMsgs  []string
+	}{
+		{
+			name: "ipv6 cidr",
+			net: Network{
+				Name: "v6", CIDR: netip.MustParsePrefix("2001:db8::/64"),
+				Gateway:           netip.MustParseAddr("2001:db8::1"),
+				DNS:               []netip.Addr{netip.MustParseAddr("2001:db8::53")},
+				DHCPExcludedRange: Range{Start: netip.MustParseAddr("2001:db8::10"), End: netip.MustParseAddr("2001:db8::20")},
+			},
+			wantMsgs: []string{"2001:db8::/64 is not an IPv4 cidr", "only IPv4 is supported"},
+		},
+		{
+			name:     "ipv4-mapped cidr",
+			net:      Network{Name: "v6", CIDR: netip.MustParsePrefix("::ffff:10.0.0.0/104")},
+			wantMsgs: []string{"only IPv4 is supported", "write the IPv4-mapped ::ffff:10.0.0.0/104 as 10.0.0.0/8"},
+		},
+		{
+			name: "instance with a static_ip on an ipv6 network",
+			net:  Network{Name: "v6", CIDR: netip.MustParsePrefix("2001:db8::/64"), Gateway: netip.MustParseAddr("2001:db8::1")},
+			instances: []Instance{
+				{Name: "node0", Network: "v6", StaticIP: netip.MustParseAddr("2001:db8::")},  // the "network address"
+				{Name: "node1", Network: "v6", StaticIP: netip.MustParseAddr("2001:db8::1")}, // the gateway
+				{Name: "node2", Network: "v6", StaticIP: netip.MustParseAddr("10.0.0.5")},    // another family
+			},
+			wantMsgs: []string{"only IPv4 is supported"},
+		},
+	}
+	for _, tc := range tests {
+		for _, v := range []struct {
+			name string
+			fn   func(Config) Issues
+		}{{"Validate", Validate}, {"ValidateUnresolved", ValidateUnresolved}} {
+			t.Run(tc.name+"/"+v.name, func(t *testing.T) {
+				issues := v.fn(Config{Networks: []Network{tc.net}, Instances: tc.instances})
+				if len(issues) != 1 || issues[0].Path != "networks[0].cidr" {
+					t.Fatalf("%s() = %v, want exactly one issue, at networks[0].cidr", v.name, issues)
+				}
+				for _, m := range tc.wantMsgs {
+					if !strings.Contains(issues[0].Message, m) {
+						t.Errorf("%s() message %q, want it to contain %q", v.name, issues[0].Message, m)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestValidateRejectsDuplicateNetworkName(t *testing.T) {
 	n := validNetwork()
 	dup := validNetwork()
