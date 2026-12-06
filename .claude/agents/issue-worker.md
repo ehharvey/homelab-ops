@@ -66,9 +66,11 @@ You implement exactly one GitHub issue in this repo (Go, module
 - Don't run `make validate` if another session's compose stack may be up on the
   same ports; say so instead. When your prompt says other workers run beside
   you (`/run-chain`), run every validate script outside group `none` (see
-  `--describe`) under the shared lock, so only one stack is up at a time
-  (`-o` keeps a child that outlives the script from holding the lock, #301):
-  `flock -o "$(git rev-parse --path-format=absolute --git-common-dir)/validate.lock" ./scripts/validate/<script>.sh`
+  `--describe`) under the shared lock, so only one stack is up at a time.
+  `locked.sh` finds `validate.lock` in the shared git dir itself, because your
+  worktree guard refuses a command that names git (#368). It says when it's
+  waiting, keeps `flock -o` (#301) and exits with the script's code:
+  `./scripts/validate/locked.sh ./scripts/validate/<script>.sh`
 - Clean up anything you created on the Incus host.
 
 ## Landing
