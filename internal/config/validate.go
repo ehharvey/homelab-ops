@@ -43,7 +43,8 @@ func (is Issues) Error() string {
 // present, gateway/DNS/static-IP/DHCP-range membership in the CIDR, the
 // static range and dhcp.pool not overlapping, and a static IP falling inside
 // the uncarved range its network's dhcp.mode draws nodes from
-// (Network.Allocation). On a reservations or full network every Instance
+// (Network.Allocation), and a gateway on every network an Instance has a
+// static_ip on (GatewayIssues). On a reservations or full network every Instance
 // needs a mac, unique on that network. Every
 // Instance needs a unique hostname-label name, a declared network, an os
 // with an internal/hostos backend (omitted means DefaultOS), and a runtime
@@ -105,6 +106,40 @@ func AddressingIssues(c Config) Issues {
 					inst.Network, inst.Name),
 			})
 		}
+	}
+	return issues
+}
+
+// GatewayIssues reports each Network that an Instance has an address
+// (static_ip) on but that sets no gateway: seed rendering makes the gateway
+// the node's default route, so internal/seed can't render such a node. It
+// reports one Issue per network, at networks[<i>].gateway, naming the first
+// instance that needs it. A network without a valid cidr is skipped: it is
+// reported as such, or is unaddressed in git (AddressingIssues).
+//
+// Validate runs it on the fleet as written, so it fires for explicit
+// static_ips. The web app's sync runs it again after ipam.Assign, when every
+// instance has an address, which covers IPAM-assigned ones and
+// state-addressed networks. At either point the issue can't tell where the
+// network's addressing comes from, so its message names both places.
+func GatewayIssues(c Config) Issues {
+	needs := make(map[string]string, len(c.Networks)) // network -> first instance with an address on it
+	for _, inst := range c.Instances {
+		if _, ok := needs[inst.Network]; !ok && inst.StaticIP.IsValid() {
+			needs[inst.Network] = inst.Name
+		}
+	}
+	var issues Issues
+	for i, n := range c.Networks {
+		inst, ok := needs[n.Name]
+		if !ok || !n.CIDR.IsValid() || n.Gateway.IsValid() {
+			continue
+		}
+		issues = append(issues, Issue{
+			Path: fmt.Sprintf("networks[%d].gateway", i),
+			Message: fmt.Sprintf("network %q needs a gateway: instance %q has an address on it, and the gateway is its default route; set gateway in git or in the network's addressing file",
+				n.Name, inst),
+		})
 	}
 	return issues
 }
@@ -215,6 +250,7 @@ func validate(c Config, allowUnaddressed bool) Issues {
 			add(path+".static_ip", fmt.Sprintf("%s collides with the broadcast address", inst.StaticIP))
 		}
 	}
+	issues = append(issues, GatewayIssues(c)...)
 
 	appFirstIndex := make(map[string]int, len(c.Apps))
 	perNodeFirstIndex := make(map[string]int, len(c.Apps))

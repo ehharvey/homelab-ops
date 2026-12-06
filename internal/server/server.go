@@ -428,6 +428,14 @@ func SyncOnce(ctx context.Context, syncer Syncer, store Store, tunnels TunnelSou
 		if err := ipam.Assign(cfg.Networks, cfg.Instances, oldCfg.Instances); err != nil {
 			return SyncResult{}, fmt.Errorf("%w: %w", ErrIPAM, err)
 		}
+		// Every instance has an address now, IPAM-assigned ones included, and
+		// seed rendering makes its network's gateway the default route. So a
+		// network with an instance needs a gateway, wherever its addressing
+		// came from. Validate above caught it for explicit static_ips; this
+		// catches it for state-addressed networks and IPAM addresses.
+		if issues := config.GatewayIssues(cfg); !issues.Empty() {
+			return SyncResult{}, fmt.Errorf("%w: %w", ErrValidate, issues)
+		}
 
 		if err := wireguard.AssignTunnelIPs(cfg.Instances, oldCfg.Instances); err != nil {
 			return SyncResult{}, fmt.Errorf("%w: %w", ErrWireGuard, err)

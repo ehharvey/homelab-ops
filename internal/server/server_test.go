@@ -216,7 +216,7 @@ func TestSyncNotConfigured(t *testing.T) {
 
 func TestSyncSuccess(t *testing.T) {
 	cfg := config.Config{
-		Networks:  []config.Network{{Name: "dev-lan", CIDR: prefix("10.0.0.0/24")}},
+		Networks:  []config.Network{{Name: "dev-lan", CIDR: prefix("10.0.0.0/24"), Gateway: addr("10.0.0.1")}},
 		Instances: []config.Instance{{Name: "devnode0", Network: "dev-lan", StaticIP: addr("10.0.0.5")}},
 	}
 	syncer := fakeSyncer{cfg: cfg, sha: "deadbeef"}
@@ -411,7 +411,7 @@ func TestSyncOnceClassifiesErrors(t *testing.T) {
 // what actually gets persisted via Store.Replace.
 func TestSyncOnceAutoAssignsStaticIP(t *testing.T) {
 	cfg := config.Config{
-		Networks:  []config.Network{{Name: "lan", CIDR: prefix("192.168.1.0/24"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.203")}},
+		Networks:  []config.Network{{Name: "lan", CIDR: prefix("192.168.1.0/24"), Gateway: addr("192.168.1.1"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.203")}},
 		Instances: []config.Instance{{Name: "node-a", Network: "lan"}},
 	}
 	store := &fakeStore{}
@@ -434,7 +434,7 @@ func TestSyncOnceAutoAssignsStaticIP(t *testing.T) {
 // instance's YAML still omits static_ip on every poll.
 func TestSyncOnceAutoAssignmentIsStableAcrossResyncs(t *testing.T) {
 	cfg := config.Config{
-		Networks:  []config.Network{{Name: "lan", CIDR: prefix("192.168.1.0/24"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.203")}},
+		Networks:  []config.Network{{Name: "lan", CIDR: prefix("192.168.1.0/24"), Gateway: addr("192.168.1.1"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.203")}},
 		Instances: []config.Instance{{Name: "node-a", Network: "lan"}},
 	}
 	store := &fakeStore{}
@@ -468,7 +468,7 @@ func TestSyncOnceAutoAssignmentIsStableAcrossResyncs(t *testing.T) {
 // below exercises the same policy with an empty store; this one exercises it
 // through the actual store-read path SyncOnce uses for stability.
 func TestSyncOnceExplicitStaticIPConflictsWithPriorAssignedIP(t *testing.T) {
-	lan := config.Network{Name: "lan", CIDR: prefix("192.168.1.0/24"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.203")}
+	lan := config.Network{Name: "lan", CIDR: prefix("192.168.1.0/24"), Gateway: addr("192.168.1.1"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.203")}
 	store := &fakeStore{
 		synced:    true,
 		networks:  []config.Network{lan},
@@ -494,7 +494,7 @@ func TestSyncOnceExplicitStaticIPConflictsWithPriorAssignedIP(t *testing.T) {
 // TestSyncOnceIPAMFailures covers the data-integrity cases that must hard
 // fail a sync (no Store.Replace) rather than silently persisting bad state.
 func TestSyncOnceIPAMFailures(t *testing.T) {
-	lan := config.Network{Name: "lan", CIDR: prefix("192.168.1.0/24"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.200")}
+	lan := config.Network{Name: "lan", CIDR: prefix("192.168.1.0/24"), Gateway: addr("192.168.1.1"), DHCPExcludedRange: rng("192.168.1.200-192.168.1.200")}
 
 	// These are the assignment-time failures only ipam can express. An
 	// out-of-range *explicit* static_ip is no longer here: it's a semantic
