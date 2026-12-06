@@ -648,9 +648,10 @@ is the host it runs against and the CI that will drive it.
 - [x] Hardware validation on PRs: a polling queue in a VM on `homelab-host`
   runs the `incus` and `incus-vm` groups on each trusted PR head, one at a
   time, and posts `validate/hardware` (#664), under the Incus-server lock
-  (#665); making it a required check is #666. It replaced the hosted runner
-  joining the tailnet (#115, #142, #146, #147, now `later`):
-  DONE; see #664, `docs/Decisions.md` §20
+  (#665), and it is a required check on `main`, so nothing merges while the
+  host is off (#666). It replaced the hosted runner joining the tailnet (#115,
+  #142, #146, #147, now `later`):
+  DONE; see #664, #666, `docs/Decisions.md` §20
 
 **Done when:** the suite runs unattended in CI against a dev host whose state
 is reproducible from the repo rather than from memory.
