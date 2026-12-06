@@ -1,4 +1,4 @@
-// Vendored from github.com/lxc/incus-os @ bc49c2505fae9e3bf28ffb7ab45913e770e9c19f
+// Vendored from github.com/lxc/incus-os @ debf09abfc7be1f7d92723c5c823fce21f7c93c9
 // (incus-osd/api/seed/applications.go), Apache-2.0 license — see third_party/incus-os/COPYING.
 // Unmodified.
 // Regenerate via scripts/vendor-incusos.sh; do not hand-edit beyond what
