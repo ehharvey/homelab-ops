@@ -66,6 +66,21 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+// The store is durable unless asked otherwise (#355, §12): unset, STORE_PATH
+// is an absolute file, never sqlite's in-memory store, which a restart would
+// wipe along with IPAM assignments and the tunnel identity. An explicit
+// STORE_PATH=:memory: still selects it.
+func TestLoadStorePath(t *testing.T) {
+	clearEnv(t)
+	if got := mustLoad(t).StorePath; got == MemoryStorePath || !filepath.IsAbs(got) {
+		t.Errorf("StorePath with STORE_PATH unset = %q, want an absolute file path", got)
+	}
+	t.Setenv("STORE_PATH", MemoryStorePath)
+	if got := mustLoad(t).StorePath; got != MemoryStorePath {
+		t.Errorf("StorePath with STORE_PATH=%s = %q, want it kept", MemoryStorePath, got)
+	}
+}
+
 // The precedence rule (#241): the environment over the directory, and an
 // env var set to "" still overrides it, meaning the setting's default.
 func TestLoadPrecedence(t *testing.T) {
