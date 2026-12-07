@@ -101,7 +101,15 @@ var Settings = []Setting{
 const (
 	DefaultHealthListenAddr = ":8081"
 	DefaultWireGuardPort    = 51820
-	DefaultStorePath        = ":memory:"
+	// DefaultStorePath is a file, so the store survives a restart (#355,
+	// docs/Decisions.md §12): it holds IPAM assignments and the tunnel's
+	// WireGuard identity, which a fresh store can't rebuild. cmd/web creates
+	// its directory. An appliance mounts a volume there; MemoryStorePath
+	// must be asked for.
+	DefaultStorePath = "/var/lib/homelab-ops/web.db"
+	// MemoryStorePath is sqlite's non-persistent store, scoped to the
+	// process. Only an explicit STORE_PATH selects it, for tests.
+	MemoryStorePath = ":memory:"
 )
 
 // Config is the web app's whole deployment config, typed and validated. A
@@ -138,6 +146,8 @@ type Config struct {
 	// addresses the state-addressed networks (§28, #199); "" means none.
 	NetworkAddressingPath string
 
+	// StorePath is the sqlite store's file, DefaultStorePath when unset, or
+	// MemoryStorePath when STORE_PATH asks for it.
 	StorePath       string
 	ClientCertPath  string
 	BaseImagePath   string

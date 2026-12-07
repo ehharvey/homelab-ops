@@ -24,10 +24,24 @@ services:
       # blanks it to exercise the default.
       - CONFIG_REPO_PRIVATE=true
       - WIREGUARD_PORT=51820
+      # The store keeps IPAM assignments, node credentials and the tunnel's
+      # WireGuard identity, so it lives on a volume (#355). This is the web
+      # app's own default path, set here so the stack says where it is.
+      - STORE_PATH=/var/lib/homelab-ops/web.db
       # WIREGUARD_ENDPOINT deliberately unset here: this dev stack has no
       # real node to tunnel to, so the tunnel stays unconfigured (see
       # newTunnelSource) — scripts/validate/node-tunnel-survives-nat-and-provisions.sh exercises it
       # against a real booted node instead.
+    volumes:
+      # An anonymous volume, not a named one (#355): it survives `docker
+      # compose restart web` and a recreating `up`, but each `down` + `up`
+      # starts empty. The validate suite's compose() helper
+      # (scripts/validate/lib-compose.sh) runs every `up` with
+      # --renew-anon-volumes, so one script's store never leaks into the next,
+      # even after a run killed before its teardown, and its compose_down
+      # passes -v to remove it. To keep dev state across `down`, name the
+      # volume in your own override file.
+      - /var/lib/homelab-ops
     depends_on:
       - config-repo
 

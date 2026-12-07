@@ -1,7 +1,10 @@
 #! /bin/bash
 # Validates GH issue #269 (docs/Decisions.md §11, §28): a restarted web app
 # answers an already-provisioned node's WireGuard handshake straight away,
-# with no config sync since the restart.
+# with no config sync since the restart. Since #355 (§12) it also proves the
+# dev stack's own store persists: docker-compose.yml's STORE_PATH and volume,
+# with no override here, keep an IPAM assignment and the tunnel identity
+# across `docker compose restart web`.
 #
 # The peer table lives only in the web app's in-process tunnel. Before #269
 # it was filled only by a sync, so after a restart with CONFIG_SYNC_INTERVAL
@@ -9,15 +12,16 @@
 # operator's POST /sync. Now startup re-registers the peers of every instance
 # in the store.
 #
-# Steps, against the real docker compose stack with a persistent store:
-#   1. sync once and render the fixture instance's seed (the dev compose
-#      file's opt-in host listener serves both), taking the node's WireGuard
-#      key and overlay address from it;
+# Steps, against the real docker compose stack and its persistent store:
+#   1. push the fixture fleet with devnode0's static_ip removed, so IPAM
+#      assigns its address, then sync once and render its seed (the dev
+#      compose file's opt-in host listener serves both), taking the node's
+#      WireGuard key and overlay address from it;
 #   2. a peer holding that key gets an answer through the tunnel;
-#   3. restart the web container (same container, so the store and the
-#      tunnel identity survive) and, without syncing, the same peer gets an
-#      answer again; GET /status's synced_at, which every sync's store
-#      Replace rewrites, is unchanged since step 1.
+#   3. restart the web container and, without syncing, the same peer gets an
+#      answer again; GET /instances still holds the IPAM-assigned address;
+#      GET /status's synced_at, which every sync's store Replace rewrites, is
+#      unchanged since step 1.
 #
 # "An answer" is the tunnel API listener's 403 for a non-operator peer: it
 # can only arrive once the WireGuard handshake completed, which needs the
@@ -38,7 +42,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/validate/lib-compose.sh
 . "$ROOT_DIR/scripts/validate/lib-compose.sh"
 
-VALIDATE_PROVES="a restarted web app answers a provisioned node's tunnel handshake before any sync (#269)"
+VALIDATE_PROVES="a restarted web app keeps its store and answers a provisioned node's tunnel handshake before any sync (#269, #355)"
 VALIDATE_GROUP="compose"
 VALIDATE_NEEDS="docker-compose jq go curl"
 VALIDATE_DURATION="~60s"
@@ -71,6 +75,11 @@ cleanup() {
   rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
+
+# instance_ip — the instance's stored address, as GET /instances reports it.
+instance_ip() {
+  curl -s "$HOST_API/instances" | jq -r --arg n "$INSTANCE" '.[] | select(.Name == $n) | .StaticIP // empty' 2>/dev/null
+}
 
 # synced_at — when the stored snapshot was last replaced, i.e. the last sync.
 synced_at() {
@@ -110,9 +119,7 @@ check "gen-cert exits 0" "$BOOTSTRAP_BIN" gen-cert --output-dir "$CERT_DIR" --co
 
 echo
 echo "== 2. Sync once, provision the node, reach the tunnel with its key =="
-# STORE_PATH defaults to :memory:, which a restart would wipe along with the
-# tunnel identity. A file in the container's own filesystem survives
-# `compose restart`, which keeps the container.
+# No STORE_PATH here: the store is docker-compose.yml's own (#355).
 cat >"$OVERRIDE" <<'EOF'
 services:
   web:
@@ -120,7 +127,6 @@ services:
       - ${CERT_DIR}:/cert:ro
     environment:
       - CLIENT_CERT_PATH=/cert/client.crt
-      - STORE_PATH=/tmp/store.db
       - WIREGUARD_ENDPOINT=127.0.0.1:51820
       - CONFIG_SYNC_INTERVAL=
 EOF
@@ -130,6 +136,9 @@ check_log "startup with an empty store restores no instance peers" "wireguard: r
 APP_PUB=$(app_pub)
 check "web app logged its WireGuard public key" test -n "$APP_PUB"
 
+# The fixture fleet without devnode0's static_ip: IPAM assigns one from
+# dev-lan's static range at sync, and the store alone remembers it.
+check "push the fixture fleet without static_ip" push_fleet "web-restart-restores-node-peers-without-sync" "$(grep -v '^static_ip:' dev/git-fixture/fleet.yaml)"
 check_eq "POST /sync" 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$HOST_API/sync")"
 SYNCED_AT=$(synced_at)
 check "GET /status reports the sync's synced_at" test -n "$SYNCED_AT"
@@ -137,6 +146,8 @@ seed=$(curl -s -X POST "$HOST_API/instances/$INSTANCE/seed")
 node_priv=$(jq -r '.network_yaml // empty' <<<"$seed" 2>/dev/null | grep -oE 'private_key: *[A-Za-z0-9+/=]+' | head -1 | awk '{print $2}')
 node_addr=$(curl -s "$HOST_API/instances" | jq -r --arg n "$INSTANCE" '.[] | select(.Name == $n) | .TunnelIP // empty' 2>/dev/null)
 check "node WireGuard key and overlay address read from the seed" test -n "$node_priv" -a -n "$node_addr"
+ipam_ip=$(instance_ip)
+check "IPAM assigned $INSTANCE an address, not the fixture's static_ip (got ${ipam_ip:-none})" test -n "$ipam_ip" -a "$ipam_ip" != 10.0.0.210
 printf '%s' "$node_priv" >"$NODE_KEY"
 
 expect_node_answer "before the restart: node peer ($node_addr) gets an answer through the tunnel"
@@ -147,6 +158,7 @@ check "docker compose restart web succeeds" compose restart web
 wait_web_ready "$HOST_API" 40
 wait_log "startup restores the stored instance's peer" "wireguard: registered 1/1 stored instance peers" 10
 check_eq "the tunnel identity survived the restart" "$APP_PUB" "$(app_pub)"
+check_eq "the IPAM assignment survived the restart" "$ipam_ip" "$(instance_ip)"
 
 expect_node_answer "after the restart, no sync: node peer ($node_addr) gets an answer through the tunnel"
 
