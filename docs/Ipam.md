@@ -73,12 +73,14 @@ Determinism & stability
   - iteration order over instances (prefer stable ordering, e.g., sorted by instance name).
 - Prior-assigned IP for an instance is reused if valid and not reserved by an explicit static_ip belonging to someone else; if another instance's explicit static_ip collides with it instead, the sync is rejected (see Conflict-resolution summary) rather than silently redrawing the prior holder.
 
-Error signals (examples)
-- ErrInvalidCIDR / validation errors: malformed CIDR / gateway / excluded-range.
-- ErrOutOfRange / ErrInvalidStaticIP: explicit static_ip not in network or uncarved node range.
-- ErrDuplicate: duplicate static_ip among current desired-state Instances for the same Network.
-- ErrPoolExhausted: no available addresses to auto-assign.
-- ErrUnassigned: Reservations given an Instance with a mac but no address.
+Error signals
+`internal/ipam` exports exactly these four sentinels, each wrapped with `%w` so `errors.Is` matches it:
+- ErrOutOfRange: returned by `Assign` for an explicit static_ip outside its Network's cidr, or outside the range its nodes draw from (the static range, or `dhcp.pool` in `full` mode).
+- ErrDuplicate: returned by `Assign` when two instances on one Network resolve to the same static_ip, including an explicit static_ip that equals a *different* instance's prior-assigned address.
+- ErrPoolExhausted: returned by `Assign` when no free address is left to auto-assign in the Network's effective node range.
+- ErrUnassigned: returned by `Reservations` for an Instance with a mac but no address (its input must be post-`Assign`).
+
+Malformed addressing is caught before `Assign` runs: `config.Validate` (`internal/config/validate.go`) rejects an invalid cidr, a gateway or range outside it, and a static_ip outside the cidr or node range, and the sync surfaces that as `server.ErrValidate`. An `Assign` failure surfaces as `server.ErrIPAM` (`internal/server/server.go`, `SyncOnce`), so ErrOutOfRange is ipam's own guard behind `config.Validate`, not the error an operator normally sees. ipam's untyped errors (a missing, invalid or IPv6 cidr in `NewNetworkPool`, an unknown network) carry no sentinel.
 
 Examples
 - Network lan: 192.168.1.0/24, excluded 192.168.1.200-192.168.1.203
