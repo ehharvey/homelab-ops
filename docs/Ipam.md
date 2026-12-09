@@ -42,7 +42,7 @@ High-level policy (0.x)
 Network & field validation
 - Network fields to validate (post-Parse, and in the web app post-resolve: the address checks below run on the joined Network, whichever source addressed it):
   - name: non-empty and unique within the Config.
-  - cidr: parseable as IPv4 CIDR. In git it may be omitted together with the other addressing fields, for a state-addressed network; the resolve step fills them in from the addressing file before these checks, and rejects a partial set, a network addressed in both sources, and a `static_ip` in git on a state-addressed network (`docs/Config Schema.md` § Network addressing).
+  - cidr: parseable as IPv4 CIDR. `Validate` rejects an IPv6 or IPv4-mapped (`::ffff:10.0.0.0/104`) cidr, so a fleet IPAM can't take fails validation rather than IPAM. In git it may be omitted together with the other addressing fields, for a state-addressed network; the resolve step fills them in from the addressing file before these checks, and rejects a partial set, a network addressed in both sources, and a `static_ip` in git on a state-addressed network (`docs/Config Schema.md` § Network addressing).
   - gateway: parseable IP and contained in the CIDR.
   - dhcp_excluded_range, dhcp.pool: optional; when present each must be "start-end" with parseable IPv4s, both inside the CIDR, start <= end, and the two must not overlap.
   - dhcp.mode: optional, one of `off` (the default), `proxy`, `reservations`, `full`; an unknown one fails at parse.
