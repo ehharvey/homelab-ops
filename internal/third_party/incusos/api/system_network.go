@@ -1,4 +1,4 @@
-// Vendored from github.com/lxc/incus-os @ ffb47f4bc28dfd301d9504ad6d16a0ea70b5636d
+// Vendored from github.com/lxc/incus-os @ 9c3a5b6c88ce8d47d3aae2a2838e71e62e80405e
 // (incus-osd/api/system_network.go), Apache-2.0 license — see third_party/incus-os/COPYING.
 // Unmodified.
 // Regenerate via scripts/vendor-incusos.sh; do not hand-edit beyond what
@@ -58,6 +58,22 @@ type SystemNetworkConfig struct {
 	Bonds      []SystemNetworkBond      `json:"bonds,omitempty"      yaml:"bonds,omitempty"`
 	VLANs      []SystemNetworkVLAN      `json:"vlans,omitempty"      yaml:"vlans,omitempty"`
 	Wireguard  []SystemNetworkWireguard `json:"wireguard,omitempty"  yaml:"wireguard,omitempty"`
+	Loopbacks  []SystemNetworkLoopback  `json:"loopbacks,omitempty"  yaml:"loopbacks,omitempty"`
+}
+
+// SystemNetworkLoopback contains information about a loopback interface, a dummy interface whose
+// addresses are local to the system on every interface.
+type SystemNetworkLoopback struct {
+	Addresses []string                  `json:"addresses,omitempty" yaml:"addresses,omitempty"`
+	DNS       *SystemNetworkLoopbackDNS `json:"dns,omitempty"       yaml:"dns,omitempty"`
+	Name      string                    `json:"name"                yaml:"name"`
+}
+
+// SystemNetworkLoopbackDNS contains the DNS configuration of a loopback interface. It applies to
+// the whole system, as a loopback interface is always up.
+type SystemNetworkLoopbackDNS struct {
+	Nameservers   []string `json:"nameservers,omitempty"    yaml:"nameservers,omitempty"`
+	SearchDomains []string `json:"search_domains,omitempty" yaml:"search_domains,omitempty"`
 }
 
 // SystemNetworkInterface contains information about a network interface.

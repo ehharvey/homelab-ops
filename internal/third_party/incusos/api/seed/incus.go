@@ -1,4 +1,4 @@
-// Vendored from github.com/lxc/incus-os @ ffb47f4bc28dfd301d9504ad6d16a0ea70b5636d
+// Vendored from github.com/lxc/incus-os @ 9c3a5b6c88ce8d47d3aae2a2838e71e62e80405e
 // (incus-osd/api/seed/incus.go), Apache-2.0 license — see third_party/incus-os/COPYING.
 // Unmodified — this one genuinely needs the real github.com/lxc/incus/v7/shared/api types (Incus's own InitPreseed/CertificatesPost), so its import is left as upstream wrote it rather than rewritten to our vendored package.
 // Regenerate via scripts/vendor-incusos.sh; do not hand-edit beyond what
