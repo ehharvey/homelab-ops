@@ -45,6 +45,11 @@ var apiFlags struct {
 	serverFingerprint string
 	pinsFile          string
 	repin             bool
+	// url, when set, calls the API at that plain-HTTP address instead of
+	// joining the tunnel: a host listener the web app serves with
+	// API_HOST_PLAIN_HTTP=true, as the dev stack and the compose validate
+	// scripts use it.
+	url string
 }
 
 // How the first-use pin confirmation reaches the operator. Tests swap them.
@@ -91,6 +96,14 @@ terminal (stdin and stderr) it never asks: pass the expected value as
 --server-fingerprint, which is checked instead, with no pins file read or
 written. A cert the web app doesn't list gets 403 on every request.
 
+With --url instead, it calls the API at that plain-HTTP address: a host
+listener the web app serves with API_HOST_PLAIN_HTTP=true (for example the dev
+stack's http://127.0.0.1:8080). The tunnel and TLS flags aren't needed.
+
+The web app's store is locked after every start (#197): until init (a new
+store) or unlock (an existing one) supplies its key, every other verb is
+refused with 423 Locked. lock-state reports which.
+
 JSON routes print the server's answer on stdout. An error from the API
 exits non-zero with the server's message.`,
 	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
@@ -114,6 +127,7 @@ func init() {
 	pf.StringVar(&apiFlags.serverFingerprint, "server-fingerprint", "", "the web app's TLS key fingerprint (sha256//<base64>), from its startup log; checked instead of a recorded pin, and nothing is asked or recorded (for scripts; not with --pins-file or --repin)")
 	pf.StringVar(&apiFlags.pinsFile, "pins-file", "", "where confirmed web app TLS key fingerprints are recorded, one per --server-public-key (default: homelab-ops/api-pins in the user config directory)")
 	pf.BoolVar(&apiFlags.repin, "repin", false, "ignore the pin recorded for this web app, show its current TLS key fingerprint and ask to confirm it, and on yes replace the recorded pin (after its key changed on purpose; needs a terminal)")
+	pf.StringVar(&apiFlags.url, "url", "", "call the API at this plain-HTTP base URL (a host listener the web app serves with API_HOST_PLAIN_HTTP=true, e.g. http://127.0.0.1:8080) instead of over the tunnel; the tunnel and TLS flags are then not used")
 
 	rootCmd.AddCommand(apiCmd)
 }
@@ -230,7 +244,16 @@ var apiConnect = connectAPITunnel
 // client that dials the API through the tunnel over TLS, presenting the
 // operator cert. Only a first use or --repin reads the key with a probe of
 // its own; otherwise the request's own handshake checks the pin.
+// With --url it joins no tunnel and dials that plain-HTTP address directly.
 func connectAPITunnel(ctx context.Context) (*apiclient.Client, func(), error) {
+	if apiFlags.url != "" {
+		dialer := &net.Dialer{Timeout: apiFlags.connectTimeout}
+		client, err := apiclient.New(apiFlags.url, apiclient.PlainHTTPClient(dialer.DialContext))
+		if err != nil {
+			return nil, nil, fmt.Errorf("--url: %w", err)
+		}
+		return client, func() {}, nil
+	}
 	opts, endpoints, baseURL, err := apiTunnelOptions(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -352,13 +375,14 @@ func reuseFirst(conn net.Conn, address string, dial apiclient.DialFunc) apiclien
 }
 
 // withAPI runs call with a connected client, under a context an interrupt
-// cancels, so an aborted download still cleans up its partial file.
+// cancels, so an aborted download still cleans up its partial file. A
+// failure to connect is apiclient.ErrNotSent: call never ran.
 func withAPI(cmd *cobra.Command, call func(ctx context.Context, c *apiclient.Client) error) error {
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	client, closeFn, err := apiConnect(ctx)
 	if err != nil {
-		return err
+		return apiclient.NotSent(err)
 	}
 	defer closeFn()
 	return explainCertRefusal(call(ctx, client), apiFlags.clientCert != "")

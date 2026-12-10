@@ -17,18 +17,18 @@ To use it, copy the directory to the appliance (for example
    (#397), so `bootstrap api` passes it with `--client-cert`/`--client-key`.
    For a second operator device with its own cert, add `operator-certs.pem`
    instead: every operator cert's public half, concatenated. Unset, the list
-   is `client.crt` alone. As committed, with no operator peer and no cert,
-   the directory loads and the API refuses everyone; once step 2 lists a
-   peer, startup requires this step too.
-4. Create `secrets/` with mode `0700`, holding the web app's WireGuard
-   identity as `secrets/wireguard.key` (mode `0600`, `wg genkey` output).
-   #197 will load it for the tunnel; until then, with the tunnel on, the
-   tunnel's identity, and the API's TLS key derived from it, come from the
-   store, and this file isn't read (startup warns if it differs). With the
-   tunnel off and a TLS host listener on, the TLS key is derived from this
-   file, which startup then requires. So switching the tunnel on or off
-   changes the TLS key's fingerprint until #197.
+   is `client.crt` alone. Once step 2 lists a peer, startup requires this
+   step too; with no operator peer and no cert, the API refuses everyone.
+4. Create `secrets/` with mode `0700`, and in it the web app's WireGuard
+   identity, `secrets/wireguard.key` (mode `0600`): `(umask 077; wg genkey >
+   secrets/wireguard.key)`. It's required while `WIREGUARD_ENDPOINT` is set,
+   or while a host listener serves TLS. The API's TLS key is derived from it
+   too (#397), so its fingerprint stays the same with the tunnel on or off.
+   Back it up: its public half is baked into every node's seed.
 5. Mount the directory read-only and set `DEPLOYMENT_CONFIG_DIR` to it.
+6. Once it's running, the store is locked: run `bootstrap api init
+   --key-file <file>` once, and `bootstrap api unlock --key-file <file>`
+   after every restart. Keep that key file safe and off the appliance.
 
 Nothing secret is committed here: git can't record `secrets/`'s modes, and an
 example key would be a real key anyone could read. This README is ignored by
@@ -36,7 +36,7 @@ the web app, as is any other file it doesn't name.
 
 `scripts/validate/web-starts-from-deployment-config-directory.sh` starts the
 real compose stack from a copy of this directory. It fills in the operator
-peer, the cert and the identity it generates, and overrides
-`WIREGUARD_ENDPOINT` from the environment. The web app logs its TLS key's
-fingerprint at startup (`TLS server key fingerprint sha256//…`); that is what
-`bootstrap api` asks you to confirm on first use.
+peer, the cert and the identity it generates, overrides
+`WIREGUARD_ENDPOINT` from the environment, and runs init over the tunnel. The
+web app logs its TLS key's fingerprint at startup (`TLS server key fingerprint
+sha256//…`); that is what `bootstrap api` asks you to confirm on first use.

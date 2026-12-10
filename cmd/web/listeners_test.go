@@ -12,17 +12,13 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ehharvey/homelab-ops/internal/apiclient"
 	"github.com/ehharvey/homelab-ops/internal/cert"
-	"github.com/ehharvey/homelab-ops/internal/deployconfig"
 	"github.com/ehharvey/homelab-ops/internal/server"
-	"github.com/ehharvey/homelab-ops/internal/store"
 	"github.com/ehharvey/homelab-ops/internal/webtls"
 	"github.com/ehharvey/homelab-ops/internal/wireguard"
 )
@@ -239,22 +235,20 @@ func TestListenRejectsABadHostAddress(t *testing.T) {
 
 // TestListenTunnelAdmitsOperatorsAndRefusesNodes drives the default posture
 // through real tunnels: the web app's tunnel (newTunnelSource, with one
-// operator peer that startup's RestoreTunnelPeers registers) serves the API
-// over TLS on WebAppAddr, an operator peer presenting the operator cert
-// reaches it, one presenting none gets the cert check's 403, and a node
-// peer, registered the way a sync registers instances, gets the peer
-// filter's 403 even with the operator cert: the peer gate still applies
-// (#397).
+// operator peer that startup's RegisterOperatorPeers registers, with the
+// store still locked) serves the API over TLS on WebAppAddr, an operator peer
+// presenting the operator cert reaches it, one presenting none gets the cert
+// check's 403, and a node peer, registered the way a sync registers
+// instances, gets the peer filter's 403 even with the operator cert: the peer
+// gate still applies (#397).
 func TestListenTunnelAdmitsOperatorsAndRefusesNodes(t *testing.T) {
 	logs := captureLog(t)
 	opCert, opLeaf := operatorCert(t)
 
-	st, err := store.Open(context.Background(), ":memory:")
+	appPriv, _, err := wireguard.GenerateKeypair()
 	if err != nil {
-		t.Fatalf("store.Open: %v", err)
+		t.Fatalf("GenerateKeypair: %v", err)
 	}
-	defer st.Close() //nolint:errcheck // test cleanup
-
 	opPriv, opPub, err := wireguard.GenerateKeypair()
 	if err != nil {
 		t.Fatalf("GenerateKeypair: %v", err)
@@ -262,13 +256,13 @@ func TestListenTunnelAdmitsOperatorsAndRefusesNodes(t *testing.T) {
 	opAddr := netip.MustParseAddr("10.100.0.240")
 	operators := []wireguard.OperatorPeer{{PublicKey: opPub, Addr: opAddr}}
 
-	ts, err := newTunnelSource(context.Background(), st, "127.0.0.1:51820", 0, operators)
+	ts, err := newTunnelSource(appPriv, "127.0.0.1:51820", 0, operators)
 	if err != nil {
 		t.Fatalf("newTunnelSource: %v", err)
 	}
 	defer ts.Close() //nolint:errcheck // test cleanup
-	if err := server.NewService(nil, st, nil, nil, ts, st).RestoreTunnelPeers(context.Background()); err != nil {
-		t.Fatalf("RestoreTunnelPeers: %v", err)
+	if err := server.NewService(nil, nil, nil, nil, ts, nil).RegisterOperatorPeers(context.Background()); err != nil {
+		t.Fatalf("RegisterOperatorPeers: %v", err)
 	}
 	appPort, err := ts.tun.ListenPort()
 	if err != nil {
@@ -284,11 +278,11 @@ func TestListenTunnelAdmitsOperatorsAndRefusesNodes(t *testing.T) {
 		t.Fatalf("register node peer: %v", err)
 	}
 
-	apiTLS, err := newAPITLS(ts.identity, time.Now())
+	apiTLS, err := newAPITLS(appPriv, time.Now())
 	if err != nil {
 		t.Fatalf("newAPITLS: %v", err)
 	}
-	key, err := webtls.DeriveKey(ts.identity)
+	key, err := webtls.DeriveKey(appPriv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,57 +337,6 @@ func TestListenTunnelAdmitsOperatorsAndRefusesNodes(t *testing.T) {
 		t.Errorf("node peer, operator cert: GET /status = %d %q, %v; want the peer filter's 403", code, body, err)
 	}
 }
-
-// With the tunnel on, a secrets/wireguard.key that isn't the tunnel's identity
-// is warned about as a fingerprint that would change, and one that doesn't
-// parse as what it is, without the fingerprint warning that would hide it.
-func TestWarnUnreadWireGuardKey(t *testing.T) {
-	identity, _, err := wireguard.GenerateKeypair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, _, err := wireguard.GenerateKeypair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cases := []struct {
-		name     string
-		contents *string // nil: no file
-		want     string  // "": no warning
-		dontWant string
-	}{
-		{"no file", nil, "", ""},
-		{"the tunnel's own identity", ptr(identity.Base64() + "\n"), "", ""},
-		{"another identity", ptr(other.Base64() + "\n"), "its fingerprint would change", "can't be"},
-		{"a malformed key", ptr("not-a-key\n"), "can't be", "would change"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			logs := captureLog(t)
-			dir := t.TempDir()
-			if tc.contents != nil {
-				if err := os.MkdirAll(filepath.Join(dir, "secrets"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, deployconfig.WireGuardKeyFile), []byte(*tc.contents), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			warnUnreadWireGuardKey(dir, identity)
-			got := logs.String()
-			switch {
-			case tc.want == "" && got != "":
-				t.Errorf("logged %q, want nothing", got)
-			case tc.want != "" && !strings.Contains(got, tc.want):
-				t.Errorf("log %q lacks %q", got, tc.want)
-			case tc.dontWant != "" && strings.Contains(got, tc.dontWant):
-				t.Errorf("log %q says %q", got, tc.dontWant)
-			}
-		})
-	}
-}
-
-func ptr(s string) *string { return &s }
 
 // A set PORT is only logged here: deployconfig.Load refuses one with no API
 // listener (TestLoadRefusesRetiredPortWithoutAListener).
