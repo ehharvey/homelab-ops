@@ -36,6 +36,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -45,6 +46,7 @@ import (
 
 	"github.com/ehharvey/homelab-ops/deploy"
 	"github.com/ehharvey/homelab-ops/internal/deployconfig"
+	"github.com/ehharvey/homelab-ops/internal/wireguard"
 )
 
 // Paths on the appliance, as deploy/nixos/appliance.nix names them.
@@ -566,7 +568,19 @@ func inSecrets(rel string) bool {
 // on. On top it holds the path settings to files the seed carries, and the
 // WireGuard and listener settings to what the appliance can serve.
 func checkShipped(entries []entry, skipped []string, noSecrets, sshEnabled bool, env map[string]string) []error {
-	staged, cleanup, err := stage(entries)
+	toStage := entries
+	if noSecrets {
+		// The operator copies secrets/ in after boot, and the web service
+		// waits for it; the tunnel's key is required with
+		// WIREGUARD_ENDPOINT set (#197), so stand a throwaway one in for
+		// it. It is staged only, never shipped.
+		standIn, err := standInSecrets()
+		if err != nil {
+			return []error{fmt.Errorf("staging the files to check them: %w", err)}
+		}
+		toStage = append(slices.Clip(entries), standIn...)
+	}
+	staged, cleanup, err := stage(toStage)
 	defer cleanup()
 	if err != nil {
 		return []error{fmt.Errorf("staging the files to check them: %w", err)}
@@ -635,6 +649,20 @@ func shippedFile(p, staged string, files map[string]bool, skipped []string, noSe
 		}
 	}
 	return fmt.Errorf("the seed carries no file %s: --config-dir has none", rel)
+}
+
+// standInSecrets is the secrets/ a --no-secrets seed's check stages in
+// place of the operator's: the directory and a freshly generated
+// wireguard.key, with the modes deployconfig requires.
+func standInSecrets() ([]entry, error) {
+	priv, _, err := wireguard.GenerateKeypair()
+	if err != nil {
+		return nil, err
+	}
+	return []entry{
+		{rel: deployconfig.SecretsDir, dir: true, mode: 0o700},
+		{rel: deployconfig.WireGuardKeyFile, mode: 0o600, content: []byte(priv.Base64() + "\n")},
+	}, nil
 }
 
 // stage writes entries, parents first, into a new private temporary
