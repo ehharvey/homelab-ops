@@ -25,8 +25,8 @@
 #   scripts/lint-mermaid.sh path/to/one.md  # specific files
 set -euo pipefail
 
-# Pinned, like Makefile's LINT_IMAGE — an unpinned mermaid would let a grammar
-# change break CI on a commit that touched no docs.
+# Pinned, like golangci-lint's version in .golangci-lint-version — an unpinned
+# mermaid would let a grammar change break CI on a commit that touched no docs.
 MERMAID_IMAGE="${MERMAID_IMAGE:-ghcr.io/mermaid-js/mermaid-cli/mermaid-cli:11.4.2}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
