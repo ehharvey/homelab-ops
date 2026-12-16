@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ehharvey/homelab-ops/internal/config"
@@ -121,6 +122,21 @@ func TestExplicitStaticIPOnDNSAddressAccepted(t *testing.T) {
 func TestNewNetworkPoolRejectsBadRanges(t *testing.T) {
 	if _, err := NewNetworkPool(dnsNetwork(config.DHCPOff, rng("10.0.0.2", "10.0.0.100"), rng("10.0.0.100", "10.0.0.200"))); err == nil {
 		t.Error("NewNetworkPool(overlapping ranges) succeeded, want an error")
+	}
+}
+
+// TestNewNetworkPoolRejectsNonIPv4CIDR: IPAM is IPv4-only, so NewNetworkPool
+// keeps its own check, as config.Validate does (#631): it's the pool's
+// precondition, and NewNetworkPool runs without Validate. An IPv4-mapped
+// prefix isn't IPv4 to netip either.
+func TestNewNetworkPoolRejectsNonIPv4CIDR(t *testing.T) {
+	for _, cidr := range []string{"2001:db8::/64", "::ffff:10.0.0.0/104"} {
+		t.Run(cidr, func(t *testing.T) {
+			_, err := NewNetworkPool(config.Network{Name: "v6", CIDR: netip.MustParsePrefix(cidr)})
+			if err == nil || !strings.Contains(err.Error(), "ipv6 cidr") || !strings.Contains(err.Error(), "not supported") {
+				t.Fatalf("NewNetworkPool(cidr %s) = %v, want an ipv6-not-supported error", cidr, err)
+			}
+		})
 	}
 }
 
