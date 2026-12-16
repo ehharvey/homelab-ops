@@ -5,7 +5,7 @@ go 1.26.10
 require (
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.3
-	github.com/lxc/incus/v7 v7.7.0
+	github.com/lxc/incus/v7 v7.6.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.21.0
