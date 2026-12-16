@@ -129,6 +129,9 @@ func Render(net config.Network, inst config.Instance, clientCertPEM []byte, wg *
 		// reach anything outside its own subnet — confirmed by booting a
 		// real seeded image (IncusOS's update/Secure-Boot-key checks failed
 		// with "network is unreachable" until a route was added).
+		// config.GatewayIssues rejects a missing gateway at validation and
+		// at sync (#629); this stays as the backstop for a fleet stored
+		// before that, which the seed route renders without re-syncing.
 		if !net.Gateway.IsValid() {
 			return Bundle{}, fmt.Errorf("network %q: gateway is required when an instance has a static_ip", net.Name)
 		}
