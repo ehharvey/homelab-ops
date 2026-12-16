@@ -238,7 +238,7 @@ func TestResolveDHCP(t *testing.T) {
 		if issues := config.Validate(r.Config); !issues.Empty() {
 			t.Fatalf("Validate(resolved): %v", issues)
 		}
-		if err := ipam.Assign(r.Config.Networks, r.Config.Instances, nil); err != nil {
+		if _, err := ipam.Assign(r.Config.Networks, r.Config.Instances, nil); err != nil {
 			t.Fatalf("Assign: %v", err)
 		}
 		if got, want := r.Config.Instances[0].StaticIP, netip.MustParseAddr("10.0.2.100"); got != want {
@@ -312,7 +312,7 @@ applications: [incus]
 	if issues := config.Validate(r.Config); !issues.Empty() {
 		t.Errorf("Validate(resolved): %v", issues)
 	}
-	if err := ipam.Assign(r.Config.Networks, r.Config.Instances, nil); err != nil {
+	if _, err := ipam.Assign(r.Config.Networks, r.Config.Instances, nil); err != nil {
 		t.Errorf("ipam.Assign(resolved): %v", err)
 	}
 	if got, want := r.Config.Instances[1].StaticIP, netip.MustParseAddr("10.0.2.200"); got != want {
@@ -377,7 +377,7 @@ func TestModesRenderIdenticalSeeds(t *testing.T) {
 		if issues := config.Validate(r.Config); !issues.Empty() {
 			t.Fatalf("Validate: %v", issues)
 		}
-		if err := ipam.Assign(r.Config.Networks, r.Config.Instances, nil); err != nil {
+		if _, err := ipam.Assign(r.Config.Networks, r.Config.Instances, nil); err != nil {
 			t.Fatalf("ipam.Assign: %v", err)
 		}
 		b, err := seed.Render(r.Config.Networks[0], r.Config.Instances[0], pair.CertPEM, nil, seed.Options{})
