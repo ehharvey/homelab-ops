@@ -15,15 +15,20 @@ var parseConfigFile string
 
 var parseConfigCmd = &cobra.Command{
 	Use:   "parse-config",
-	Short: "Parse a fleet definition YAML file and summarize what it contains",
+	Short: "Parse a fleet definition YAML file, summarize what it contains and validate it",
 	Long: `parse-config reads a k8s-style, multi-document YAML fleet definition
 (one or more documents discriminated by "kind: Network" / "kind: Instance")
 and prints a summary of the parsed Networks and Instances: for each Network,
 its dhcp.mode and its effective static range (dhcp_excluded_range) and pool
 (dhcp.pool), each marked written or derived, with the uncarved range shown
 when the network, broadcast, gateway or an in-cidr dns address was carved out
-of it. It performs no seed rendering — this only proves the file parses into
-in-memory objects.`,
+of it; and for each Instance, its os and runtime, each marked written or
+defaulted.
+
+It then validates the fleet as synced from git (config.ValidateUnresolved), so
+a Network that sets no addressing at all passes, its addressing coming from the
+web app's addressing file. On any issue it exits non-zero after the summary,
+listing every issue with its path. It performs no seed rendering.`,
 	RunE: runParseConfig,
 }
 
@@ -55,12 +60,36 @@ func runParseConfig(cmd *cobra.Command, _ []string) error {
 		writeNetworkSummary(&b, n)
 	}
 	for _, inst := range cfg.Instances {
-		fmt.Fprintf(&b, "  Instance: %s (mac=%s, network=%s)\n", inst.Name, inst.MAC, inst.Network)
+		writeInstanceSummary(&b, inst)
 	}
 	if _, err := io.WriteString(cmd.OutOrStdout(), b.String()); err != nil {
 		return fmt.Errorf("write output: %w", err)
 	}
+
+	// The summary above is the diagnostic, naming what the issue paths
+	// refer to; usage text would only bury the issue list.
+	if issues := config.ValidateUnresolved(cfg); !issues.Empty() {
+		cmd.SilenceUsage = true
+		return fmt.Errorf("invalid config: %w", issues)
+	}
 	return nil
+}
+
+// writeInstanceSummary writes inst's line and its resolved os and runtime,
+// each marked written or defaulted. A written value is printed as written,
+// known or not, so a typo shows here; rejecting it is ValidateUnresolved's.
+func writeInstanceSummary(w *strings.Builder, inst config.Instance) {
+	fmt.Fprintf(w, "  Instance: %s (mac=%s, network=%s)\n", inst.Name, inst.MAC, inst.Network)
+	fmt.Fprintf(w, "    os:      %s (%s)\n", inst.HostOS(), provenance(inst.OS, "os"))
+	fmt.Fprintf(w, "    runtime: %s (%s)\n", inst.ClusterRuntime(), provenance(inst.Runtime, "runtime"))
+}
+
+// provenance says whether a defaulted field's raw value was written.
+func provenance(raw, field string) string {
+	if raw == "" {
+		return "default: " + field + " not written"
+	}
+	return "written"
 }
 
 // writeNetworkSummary writes n's line and, when it has a cidr, its two

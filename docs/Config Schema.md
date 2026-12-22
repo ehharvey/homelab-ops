@@ -114,7 +114,10 @@ auto-assign pool, as before, and a `static_ip` need only be inside the `cidr`.
 range written, has the uncarved pool `10.0.0.0-10.0.0.255`, the effective pool
 `10.0.0.2-10.0.0.52, 10.0.0.54-10.0.0.254`, and no static range.
 `bootstrap parse-config` prints each network's mode and both ranges, effective,
-marked written or derived, and uncarved where carving changed them.
+marked written or derived, and uncarved where carving changed them. It then
+validates the fleet as synced from git (`config.ValidateUnresolved`, so a
+Network with no addressing passes) and, after the summary, exits non-zero
+listing every issue with its path.
 
 On a `reservations` or `full` network every Instance needs a `mac`, and no two
 of them may share one (compared normalised). The seed still writes each node's
@@ -266,6 +269,12 @@ Each Instance that differs from the first is reported at `instances[N].os` or
 `os` or `runtime` is unknown is left out of the comparison, since it already
 has its own error. If #181 or #440 later lets a repo hold several clusters,
 this check narrows to each cluster's members.
+
+`bootstrap parse-config` prints each Instance's resolved `os` and `runtime` on
+their own lines under it, each marked `(written)` when the field is set or
+`(default: os not written)` / `(default: runtime not written)` when it isn't. A
+written value is printed as written, so a typo shows in the summary as well as
+in the validation error after it.
 
 `tunnel_ip` is **not** a config field. The web app assigns each node's
 WireGuard overlay address itself, and a `tunnel_ip:` in git is rejected as an
