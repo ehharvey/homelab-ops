@@ -124,7 +124,8 @@ long multi-issue sessions were ~77% of the cost.
   main checkout's working copy of the hook has the hand-off. If it's on a
   branch from before #279, or that file is edited, its copy checks every
   worktree's push. Validate scripts that bring up compose stacks share host
-  ports, so only one worktree runs them at a time.
+  ports, so only one worktree runs them at a time: run them through
+  `./scripts/validate/locked.sh <script>`, which takes the shared lock (#368).
 
 ## Validating changes for real
 
