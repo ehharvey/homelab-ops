@@ -149,13 +149,16 @@ fi
 # relative to the toplevel, which the cd above made the working directory.
 # The Review state workflow is advisory and runs on every review event, so
 # only its latest run counts: a burst cancels the pending ones in between,
-# and an older run is superseded by the next.
+# and an older run is superseded by the next. A cancelled run never counts,
+# even as the latest: the group doesn't cancel in progress, so a pending run is
+# only cancelled by a newer one, which may be a review-state-sweep.yml dispatch
+# that GitHub doesn't attach to the PR (#696).
 echo "== Open PRs =="
 jq -L scripts -r '
   include "review-gate";
   def latest_review_state:
     [.[] | select(.workflowName != "Review state")]
-    + ([.[] | select(.workflowName == "Review state")] | sort_by(.startedAt // "") | .[-1:]);
+    + ([.[] | select(.workflowName == "Review state" and .conclusion != "CANCELLED")] | sort_by(.startedAt // "") | .[-1:]);
   def bucket: (.conclusion // .state // "") as $c
     | if $c == "SUCCESS" or $c == "SKIPPED" or $c == "NEUTRAL" then "pass"
       elif $c == "" or $c == "PENDING" or $c == "EXPECTED" then "pending"

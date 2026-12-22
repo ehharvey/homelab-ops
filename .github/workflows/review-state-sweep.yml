@@ -1,0 +1,103 @@
+name: Review state sweep
+
+# Catches up the review-state labels that review-state.yml's event triggers
+# miss (#696): GitHub documents that pull_request runs don't start while a PR
+# conflicts with its base, whether pull_request_review does on a conflicting
+# PR is unverified, and resolving or unresolving a thread starts no run, since
+# Actions has no trigger for it (pull_request_review_thread is a webhook event
+# only, and actionlint rejects it). Those PRs' labels catch up within the hour.
+#
+# It writes no labels itself. It dry-runs scripts/review-state.sh on every
+# open PR and, for each whose labels would change, dispatches review-state.yml
+# for that PR. That run joins the PR's own concurrency group,
+# review-state-<n>, so it never overlaps the PR's event-triggered syncs, and
+# it reads the PR afresh when it starts. A sweep that wrote labels itself, in
+# a group of its own, could read a PR, lose a race to a sync started by a
+# newer review, and then write labels from its older read. Dispatching only
+# where something differs keeps an unchanged PR out of the Actions list.
+# GITHUB_TOKEN's events start no workflow runs, except workflow_dispatch and
+# repository_dispatch (GitHub's "Triggering a workflow from a workflow"), so
+# the dispatch needs no PAT, only actions: write.
+#
+# A PR past review-state.sh's read bounds prints an `incomplete:` line and
+# exits 0 on a dry run. It's an expected state, not a broken sync, so the
+# sweep warns and moves on rather than turning every hourly run red until
+# that PR closes. A gh call that fails, or a dispatch that fails, does fail the
+# run, after every other PR has had its turn.
+#
+# Not a required check, and it must not become one (§ Linting & CI). It runs
+# only on schedule and workflow_dispatch, which run the default branch's copy,
+# so it adds no check to any PR. Its own file keeps it that way: as a second
+# job in review-state.yml it added a skipped check to every PR's run.
+#
+# GitHub disables a public repo's schedule triggers after 60 days with no
+# repository activity, silently; this one and auto-rebase.yml's hourly cron
+# would then stop. Re-enable it from the Actions tab, or
+# gh workflow enable review-state-sweep.yml.
+#
+# Manual sweep: gh workflow run review-state-sweep.yml --ref main
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch: {}
+
+# Reads only, plus the dispatch. issues and pull-requests cover the GraphQL
+# read of the PR, its closing issues and the repo's labels.
+permissions:
+  actions: write
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: review-state-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      # No ref: schedule and workflow_dispatch both check out the commit the
+      # run started from, which for a schedule is the default branch's head.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Dispatch a sync for every open PR whose labels differ
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prs=$(gh pr list --state open --limit 500 --json number --jq '.[].number')
+          failed=() dispatched=() incomplete=()
+          for pr in $prs; do
+            echo "::group::#$pr"
+            if ! out=$(./scripts/review-state.sh "$pr" --dry-run); then
+              echo "::error::review-state dry run failed for #$pr"
+              failed+=("#$pr")
+            elif grep -q '^incomplete:' <<<"$out"; then
+              printf '%s\n' "$out"
+              echo "::warning::#$pr is past review-state.sh's read bounds; its labels aren't synced"
+              incomplete+=("#$pr")
+            elif ! diff=$(grep -E '^(add|remove|create): ' <<<"$out") || [ "$(wc -l <<<"$diff")" -ne 3 ]; then
+              # Its add/remove/create lines are what this reads; without
+              # all three it can't tell, which is a broken sync, not a clean one.
+              printf '%s\n' "$out"
+              echo "::error::#$pr: the dry run printed no add/remove/create lines to compare"
+              failed+=("#$pr")
+            elif grep -qvE ': \(none\)$' <<<"$diff"; then
+              printf '%s\n' "$out"
+              if gh workflow run review-state.yml --ref "$GITHUB_REF_NAME" -f pr="$pr" >/dev/null; then
+                dispatched+=("#$pr")
+              else
+                echo "::error::couldn't dispatch review-state.yml for #$pr"
+                failed+=("#$pr")
+              fi
+            fi
+            echo "::endgroup::"
+          done
+          echo "open PRs: $(echo "$prs" | wc -w); dispatched: ${dispatched[*]:-none}; past the bounds: ${incomplete[*]:-none}"
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::review-state sweep failed for ${failed[*]}"
+            exit 1
+          fi
