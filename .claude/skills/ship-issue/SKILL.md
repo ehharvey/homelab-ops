@@ -49,7 +49,9 @@ Exit 0 means steps 1–4 have no mechanical gap. Rerun it after any fix.
 6. **Validate.** Get the script that proves the issue's "done when" from
    `./scripts/validate/run.sh --describe` (match on `proves:`) and run it
    through `validate-runner`. SKIP (exit 3) is not a pass: report what
-   skipped and why. If no script proves it, say so. Don't claim coverage the
+   skipped and why. The IncusOS/Incus scripts are opt-in (#605): a `host-os`
+   SKIP on an issue that touches them means rerun with `VALIDATE_OS=incusos`,
+   not "no proof". If no script proves it, say so. Don't claim coverage the
    suite doesn't have.
 7. **Fold fixes in.** Anything steps 5–6 changed goes into the same commit, and
    the Test plan is updated to match what actually ran. `git add` the changes,
