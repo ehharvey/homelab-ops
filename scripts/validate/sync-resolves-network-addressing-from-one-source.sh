@@ -17,7 +17,10 @@
 #      state-addressed network with no addressing at all, with 409, since the
 #      fix may be in the web app's settings; partial addressing in git and a
 #      git static_ip on a state-addressed network with 502, since the commit
-#      is wrong on its own.
+#      is wrong on its own. A state-addressed network whose entry has no
+#      gateway, with an instance on it, is rejected with 502 too (#629): its
+#      IPAM address renders with the gateway as the default route, so the
+#      sync catches it rather than the seed route later.
 #   4. With CONFIG_REPO_PRIVATE unset (the shipped default), git addressing is
 #      rejected at sync (409), and a public-repo fleet (names only) still syncs.
 #
@@ -39,7 +42,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/validate/lib-compose.sh
 . "$ROOT_DIR/scripts/validate/lib-compose.sh"
 
-VALIDATE_PROVES="a sync takes each network's addressing from git or the addressing file, never both (#199)"
+VALIDATE_PROVES="a sync takes each network's addressing from git or the addressing file, never both (#199), and rejects a missing gateway (#629)"
 VALIDATE_GROUP="compose"
 VALIDATE_NEEDS="docker-compose jq go"
 VALIDATE_DURATION="~40s"
@@ -124,6 +127,7 @@ addressing() {
   for n in "$@"; do
     case "$n" in
     state-lan) printf -- '---\nkind: Network\nname: state-lan\n%s\n' "$STATE_LAN_ADDRESSING" >>"$ADDR_FILE" ;;
+    state-lan-no-gateway) printf -- '---\nkind: Network\nname: state-lan\ncidr: 10.0.2.0/24\ndhcp_excluded_range: 10.0.2.200-10.0.2.250\n' >>"$ADDR_FILE" ;;
     git-lan) printf -- '---\nkind: Network\nname: git-lan\ncidr: 10.0.1.0/24\n' >>"$ADDR_FILE" ;;
     ghost-lan) printf -- '---\nkind: Network\nname: ghost-lan\ncidr: 10.0.9.0/24\n' >>"$ADDR_FILE" ;;
     esac
@@ -208,6 +212,9 @@ push_fleet "sync-resolves-addressing" "$(fleet '' 'static_ip: 10.0.2.201')"
 sync_rejected 502 "a git static_ip on a state-addressed network" 'network "state-lan" takes its addressing from the web app'
 
 push_fleet "sync-resolves-addressing" "$(fleet '')"
+addressing state-lan-no-gateway
+sync_rejected 502 "a state-addressed network whose entry has no gateway" 'networks[1].gateway: network "state-lan" needs a gateway: instance "statenode"'
+
 addressing
 sync_rejected 409 "a state-addressed network with no addressing" 'network "state-lan" has no addressing'
 

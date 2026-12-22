@@ -249,6 +249,86 @@ func TestValidateRejectsStaticIPCollisions(t *testing.T) {
 	}
 }
 
+// TestValidateRequiresGatewayForStaticIP covers GatewayIssues through
+// Validate (#629): seed rendering makes the gateway an addressed node's
+// default route, so a network an instance has a static_ip on needs one. One
+// issue per network, naming the first instance that needs it.
+func TestValidateRequiresGatewayForStaticIP(t *testing.T) {
+	noGW := func(name, cidr string) Network {
+		return Network{Name: name, CIDR: netip.MustParsePrefix(cidr)}
+	}
+	static := func(name, network, ip string) Instance {
+		return Instance{Name: name, Network: network, StaticIP: netip.MustParseAddr(ip)}
+	}
+	tests := []struct {
+		name      string
+		cfg       Config
+		wantPaths []string // in order; nil means no issues
+		contains  string   // in the first issue's message
+	}{
+		{
+			name:      "a static_ip on a network with no gateway",
+			cfg:       Config{Networks: []Network{noGW("lan", "10.0.0.0/24")}, Instances: []Instance{static("node0", "lan", "10.0.0.5")}},
+			wantPaths: []string{"networks[0].gateway"},
+			contains:  `network "lan" needs a gateway: instance "node0" has an address on it, and the gateway is its default route; set gateway in git or in the network's addressing file`,
+		},
+		{
+			name: "one issue per network, naming the first instance",
+			cfg: Config{
+				Networks:  []Network{validNetwork(), noGW("lan", "10.0.0.0/24")},
+				Instances: []Instance{static("a", "lan", "10.0.0.5"), static("b", "lan", "10.0.0.6")},
+			},
+			wantPaths: []string{"networks[1].gateway"},
+			contains:  `instance "a"`,
+		},
+		{
+			name: "a network with only DHCP instances needs none",
+			cfg:  Config{Networks: []Network{noGW("lan", "10.0.0.0/24")}, Instances: []Instance{{Name: "node0", Network: "lan"}}},
+		},
+		{
+			name: "a network with no instances needs none",
+			cfg:  Config{Networks: []Network{noGW("lan", "10.0.0.0/24")}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := Validate(tc.cfg)
+			if len(issues) != len(tc.wantPaths) {
+				t.Fatalf("Validate() = %v, want issues at %v", issues, tc.wantPaths)
+			}
+			for i, p := range tc.wantPaths {
+				if issues[i].Path != p {
+					t.Errorf("issue %d at %s, want %s", i, issues[i].Path, p)
+				}
+			}
+			if tc.contains != "" && !issueContains(issues, tc.wantPaths[0], tc.contains) {
+				t.Errorf("Validate() = %v, want %s to contain %q", issues, tc.wantPaths[0], tc.contains)
+			}
+		})
+	}
+}
+
+// TestGatewayIssuesCoversAssignedAddresses runs GatewayIssues as the web
+// app's sync does after ipam.Assign, when every instance has an address: a
+// resolved network missing its gateway is reported, and one without a cidr
+// is left to the other checks.
+func TestGatewayIssuesCoversAssignedAddresses(t *testing.T) {
+	cfg := Config{
+		Networks: []Network{
+			{Name: "nocidr"},
+			{Name: "lab", CIDR: netip.MustParsePrefix("10.0.2.0/24")},
+		},
+		Instances: []Instance{
+			{Name: "x", Network: "nocidr", StaticIP: netip.MustParseAddr("10.0.9.5")},
+			{Name: "node0", Network: "lab", StaticIP: netip.MustParseAddr("10.0.2.10")},
+		},
+	}
+	issues := GatewayIssues(cfg)
+	if len(issues) != 1 || !issueContains(issues, "networks[1].gateway", `network "lab" needs a gateway: instance "node0"`) {
+		t.Fatalf("GatewayIssues() = %v, want one issue at networks[1].gateway naming lab and node0", issues)
+	}
+}
+
 func TestValidateReportsAllIssues(t *testing.T) {
 	// Two independent problems must both surface, not just the first.
 	n := validNetwork()

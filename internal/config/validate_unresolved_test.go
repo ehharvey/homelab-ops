@@ -56,6 +56,16 @@ func TestValidateUnresolved(t *testing.T) {
 			path: "networks[0].gateway", contains: "is not inside cidr",
 		},
 		{
+			// The rule sits after the cidr skip, so a name-only network
+			// (the first case) never trips it, but a git-addressed one does.
+			name: "a git-addressed network with a static_ip needs a gateway",
+			cfg: Config{
+				Networks:  []Network{{Name: "home", CIDR: netip.MustParsePrefix("192.168.1.0/24")}},
+				Instances: []Instance{{Name: "node0", Network: "home", StaticIP: netip.MustParseAddr("192.168.1.5")}},
+			},
+			path: "networks[0].gateway", contains: `network "home" needs a gateway: instance "node0"`,
+		},
+		{
 			name: "an unknown network is still caught",
 			cfg:  Config{Networks: []Network{stateNet}, Instances: []Instance{{Name: "node0", Network: "nope"}}},
 			path: "instances[0].network", contains: `unknown network "nope"`,
