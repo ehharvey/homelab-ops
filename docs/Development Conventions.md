@@ -226,7 +226,7 @@ Established by `internal/seed`'s `incus.yaml` rendering and `scripts/validate/no
 Established by `internal/configsync` and `internal/store`:
 
 - **`github.com/go-git/go-git` for config sync, not shelling out to a `git` binary.** Cloning in-process (into an in-memory filesystem via `go-billy`'s `memfs`, see `internal/configsync/sync.go`) means the deployed binary/distroless image has no `git` on `$PATH` to depend on — consistent with the no-k8s, minimal-deployment goal from #18.
-- **`modernc.org/sqlite` for the local store, not `mattn/go-sqlite3`.** It's a pure-Go, CGO-free driver, which keeps `CGO_ENABLED=0` builds and the distroless `Dockerfile` working without a C toolchain in the image — same "small, stable, dependency-light" judgment call as the cert/YAML precedents above, just applied to a runtime dependency instead of a vendored algorithm. `store.Open` defaults to `:memory:` (non-persistent, scoped to the process) unless `STORE_PATH` is set to a file.
+- **`modernc.org/sqlite` for the local store, not `mattn/go-sqlite3`.** It's a pure-Go, CGO-free driver, which keeps `CGO_ENABLED=0` builds and the distroless `Dockerfile` working without a C toolchain in the image — same "small, stable, dependency-light" judgment call as the cert/YAML precedents above, just applied to a runtime dependency instead of a vendored algorithm. The web app's store is a file, `/var/lib/homelab-ops/web.db` unless `STORE_PATH` says otherwise; `STORE_PATH=:memory:` (non-persistent, scoped to the process) is for tests only (#355).
 
 ## Linting & CI
 

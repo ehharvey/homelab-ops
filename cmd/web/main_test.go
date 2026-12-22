@@ -12,8 +12,10 @@ import (
 
 	"github.com/ehharvey/homelab-ops/internal/cert"
 	"github.com/ehharvey/homelab-ops/internal/config"
+	"github.com/ehharvey/homelab-ops/internal/deployconfig"
 	"github.com/ehharvey/homelab-ops/internal/server"
 	"github.com/ehharvey/homelab-ops/internal/store"
+	"github.com/ehharvey/homelab-ops/internal/wireguard"
 )
 
 type countingSyncer struct{ n int64 }
@@ -134,4 +136,54 @@ func TestFlasherBuilderRefusesOtherHostOS(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `no base image for host OS "talos"`) {
 		t.Fatalf("Build(talos) = %v, want a refusal naming the OS", err)
 	}
+}
+
+// openStore (#355): a file STORE_PATH keeps the tunnel's WireGuard identity
+// across a reopen, as across a restart; an operator-set path whose directory
+// is missing fails naming STORE_PATH rather than being created; :memory:
+// still opens.
+func TestOpenStore(t *testing.T) {
+	ctx := context.Background()
+
+	path := filepath.Join(t.TempDir(), "web.db")
+	st, err := openStore(ctx, path)
+	if err != nil {
+		t.Fatalf("openStore(%q): %v", path, err)
+	}
+	first, err := wireguard.LoadOrGenerateIdentity(ctx, st)
+	if err != nil {
+		t.Fatalf("LoadOrGenerateIdentity: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	st, err = openStore(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen %q: %v", path, err)
+	}
+	again, err := wireguard.LoadOrGenerateIdentity(ctx, st)
+	st.Close() //nolint:errcheck,gosec // test cleanup
+	if err != nil {
+		t.Fatalf("LoadOrGenerateIdentity after reopen: %v", err)
+	}
+	if again != first {
+		t.Error("the WireGuard identity changed across a reopen of a file store")
+	}
+
+	missing := filepath.Join(t.TempDir(), "no-such-dir", "web.db")
+	if st, err := openStore(ctx, missing); err == nil {
+		st.Close() //nolint:errcheck,gosec // test cleanup
+		t.Errorf("openStore(%q) = nil error, want one naming STORE_PATH", missing)
+	} else if !strings.Contains(err.Error(), "STORE_PATH") {
+		t.Errorf("openStore(%q) error %q doesn't name STORE_PATH", missing, err)
+	}
+	if _, err := os.Stat(filepath.Dir(missing)); !os.IsNotExist(err) {
+		t.Errorf("openStore created %s for an operator-set path", filepath.Dir(missing))
+	}
+
+	mem, err := openStore(ctx, deployconfig.MemoryStorePath)
+	if err != nil {
+		t.Fatalf("openStore(%s): %v", deployconfig.MemoryStorePath, err)
+	}
+	mem.Close() //nolint:errcheck,gosec // test cleanup
 }

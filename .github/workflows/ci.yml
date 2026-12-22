@@ -77,9 +77,10 @@ jobs:
         run: docker run --rm --entrypoint /flasher-tool homelab-ops-web --version
       # /healthz answers 200 even with no deployment config, and cmd/web
       # needs no environment (its health listener defaults to :8081,
-      # STORE_PATH to :memory:), so a bare `docker run` is enough to prove the
-      # app starts and serves. With no config, the API itself is on no
-      # listener (#195).
+      # STORE_PATH to /var/lib/homelab-ops/web.db, whose directory it
+      # creates, #355), so a bare `docker run` is enough to prove the app
+      # starts, opens its store and serves. With no config, the API itself is
+      # on no listener (#195).
       - name: web serves /healthz
         run: |
           docker run -d --name web-smoke -p 8081:8081 homelab-ops-web
