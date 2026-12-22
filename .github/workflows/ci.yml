@@ -37,6 +37,9 @@ jobs:
       # shellcheck at the version in .shellcheck-version, over every tracked
       # shell script (#418); the runner has Docker.
       - run: make lint-sh
+      # The issue templates and workflows parse as YAML (#376), on the Go set
+      # up above.
+      - run: make lint-yaml
 
   # Builds the web image on every PR and push, proves it works, and publishes
   # it to GHCR from main only (#240): tagged with the commit SHA, plus latest.
