@@ -30,7 +30,7 @@ as dev and most validate scripts do.
 ├── operator-certs.pem      operator certs the API requires (optional)
 ├── operator-peers          operator devices allowed on the tunnel API
 └── secrets/                0700: every secret file, each 0600
-    └── wireguard.key       the web app's WireGuard identity (#197)
+    └── wireguard.key       the web app's WireGuard identity
 ```
 
 | Entry | Setting | Secret | Mode | Contents |
@@ -40,7 +40,7 @@ as dev and most validate scripts do.
 | `operator-certs.pem` | `OPERATOR_CERTS_PATH` | no | `0644` is fine | The operator certs a TLS API listener requires a client to present one of (#397): one or more PEM `CERTIFICATE` blocks, public halves only, one per operator device. Optional: absent, the list is `client.crt` alone. Any other PEM block (a private key) fails startup. |
 | `operator-peers` | `WIREGUARD_OPERATOR_PEERS` | no | `0644` is fine | One `<overlay-address>=<base64-public-key>` per line; `#` starts a comment. Only public keys. Optional. |
 | `secrets/` | | yes | `0700` | Everything secret, and nothing else. A new secret goes here with no list to update. |
-| `secrets/wireguard.key` | (#197, #397) | yes | `0600` | The web app's operator-supplied WireGuard identity (§28), base64 as `wg genkey` prints it. Today the tunnel's identity is still generated into the store, and #197 loads this file for it and exports the store's `wireguard_identity` row to it. The API's TLS key is derived from the identity (#397), so with the tunnel off and a TLS host listener on, this file is read and **required**: startup fails naming it if it is missing or malformed. With the tunnel on, the TLS key comes from the tunnel's identity and this file isn't read until #197, so toggling `WIREGUARD_ENDPOINT` changes the TLS key fingerprint; startup warns when this file holds a different identity. |
+| `secrets/wireguard.key` | (#197, #397) | yes | `0600` | The web app's operator-supplied WireGuard identity (§28): one base64 private key, as `wg genkey` prints it. **Required while `WIREGUARD_ENDPOINT` is set, or while a host listener serves TLS:** a missing or malformed file fails startup, naming it. The tunnel runs on it, and the API's TLS key is derived from it (#397), so the TLS key's fingerprint is the same with the tunnel on or off. The web app never generates or stores one, so the tunnel and the TLS unlock route come up while the store is still locked; back it up yourself. There is no migration from the store's old `wireguard_identity` row (#197): every deployment supplies this file from the start. |
 
 Rules `deployconfig.Load` enforces at startup:
 
@@ -59,9 +59,9 @@ Rules `deployconfig.Load` enforces at startup:
 - **`secrets/` is held to its modes.** If it exists, it and everything under
   it must have no group or other permission bits (`0700` for directories,
   `0600` or stricter for files), or startup fails naming each one. Only
-  permission bits are checked, not ownership. It may be absent unless a TLS
-  host listener runs with the tunnel off, which reads `secrets/wireguard.key`
-  (#397); in TPM mode (#509) there is no identity file at all.
+  permission bits are checked, not ownership. It may be absent when the
+  tunnel is off (`WIREGUARD_ENDPOINT` unset) and no host listener serves TLS,
+  and in TPM mode (#509) there is no identity file at all.
 - **`BASE_IMAGE_PATH` points outside the directory.** The base image is
   multi-GB, and the appliance's seed carries the directory inline in its
   NoCloud `user-data` (`bootstrap render-appliance-seed`, [§ The
@@ -105,7 +105,7 @@ rather than failing later where a setting is first used (#67).
 | `CONFIG_SYNC_INTERVAL` | unset (sync on `POST /sync` only) | `web.env` | Background poll interval, a Go duration such as `5m`. Fails unless a positive duration. |
 | `CONFIG_REPO_PRIVATE` | `false` (git addressing rejected) | `web.env` | Declares the config repo private, so a `kind: Network` in it may carry its addressing (§28, #199). Unset, the repo is assumed public: a sync fails on any Network with a `cidr` in git, naming it. Fails startup unless `true` or `false`. |
 | `NETWORK_ADDRESSING_PATH` | unset (no state addressing) | `web.env` | A file of full `kind: Network` documents addressing the networks git names without a `cidr` (§28, #199), read on every sync. Unset, a name-only Network fails the sync. A path, inside the directory or not. Fails if set and not a regular file, or if it doesn't parse. Interim: the encrypted store, loaded by the CLI, replaces it (#514). |
-| `STORE_PATH` | `:memory:` | `web.env` | The sqlite store's file. The default keeps nothing across a restart; an appliance mounts a volume and sets a path on it. |
+| `STORE_PATH` | `:memory:` | `web.env` | The store's file: one age ciphertext, encrypted to the operator-held store key (§28) and rewritten whole after each change via a temp file and a rename, so mount its directory, not the file alone (a rename can't replace a single-file bind mount); never plaintext. The default keeps the store in memory, so nothing survives a restart; an appliance mounts a volume and sets a path on it. Either way the web app starts locked: `bootstrap api init` (no store yet) or `unlock` (a store file) before anything else. A plaintext store file from before #197 fails startup: there is no migration. |
 | `CLIENT_CERT_PATH` | unset (seed and image routes off) | `client.crt` file | The break-glass cert's public half (§4). With `OPERATOR_CERTS_PATH` unset it is also the one operator cert the API requires (#397). Fails if set and not a regular file. |
 | `OPERATOR_CERTS_PATH` | unset (falls back to `CLIENT_CERT_PATH`) | `operator-certs.pem` file | The operator certs a TLS API listener (the tunnel's, and the host's unless `API_HOST_PLAIN_HTTP`) requires a client to present one of, matched by the SHA-256 of the whole cert as Incus matches it; no CA (#397). PEM, one or more `CERTIFICATE` blocks. Fails if set and not a regular file, if it holds no cert or any other PEM block, and, **with both it and `CLIENT_CERT_PATH` unset while a TLS API listener could admit someone (the tunnel once `operator-peers` lists a device, or a TLS host listener), names both.** With the tunnel on and no operator peers it starts, warning that the API refuses everyone. |
 | `BASE_IMAGE_PATH` | unset (server-side image builds off) | `web.env` | The operator-supplied base IncusOS raw image; setting it turns on the image route (§29's server-side default). Unset, nodes still provision through a client-side option ([§ Where install media is built](#where-install-media-is-built)). A path outside the directory. Fails if set and not a regular file. |
@@ -152,8 +152,9 @@ probes it.
 - **On disk in plaintext:** only an operator-supplied WireGuard identity,
   `secrets/wireguard.key` (§28). In TPM mode (#509) the identity is generated
   and only ever sealed, so there is no file.
-- **Not in this directory at all:** the store key (operator-held, entered at
-  unlock, §28), and step-ca's intermediate password and kanidm's admin
+- **Not in this directory at all:** the store key, an age X25519 identity
+  the operator holds (`bootstrap api init` generates it, `unlock` supplies it
+  after every restart, §28; the web app keeps it in memory only), and step-ca's intermediate password and kanidm's admin
   credentials (§32), which live only in the encrypted store.
 - **Public, so not under `secrets/`:** `client.crt` and `operator-peers`,
   and everything in `web.env`. A `CONFIG_REPO_URL` with credentials fails
@@ -237,6 +238,17 @@ boots, or with the next upgrade, which builds from `settings.json` too.
 
 ### Install a laptop
 
+**Until #726 lands, pass `--image`.** `deploy/compose.yaml` still pins a web
+image from before #197, because CI publishes the web image only from `main`,
+so the pin can't move past #197 until after it merges. That image has no
+store key: `bootstrap api lock-state`, `init` and `unlock` get
+`404 Not Found`, and it writes its store file in plaintext, which a #197
+image refuses at startup (there is no migration). So render the seed with
+`bootstrap render-appliance-seed --image sha256:<hex>`, the digest of a
+`ghcr.io/ehharvey/homelab-ops/web:<sha>` image built from a `main` commit that
+includes #197 (`docker buildx imagetools inspect` prints it). #726 bumps the
+pin and removes this note.
+
 1. **Build or download the image.** `make appliance-image` builds
    `bootstrap-output/appliance/homelab-ops-appliance.img` from
    `deploy/nixos/flake.lock`, in a pinned `nixos/nix` container. Without KVM
@@ -252,8 +264,11 @@ boots, or with the next upgrade, which builds from `settings.json` too.
    signed (below). cloud-init writes the seed's files, the settings are
    applied, the web image is pulled, and the web app starts.
    **Confirm it by the web app answering:** from an operator device listed
-   in `operator-peers`, `bootstrap api status` (its tunnel flags are in
-   `bootstrap api --help`) reaches the API over the tunnel. Give the first
+   in `operator-peers`, `bootstrap api lock-state` (its tunnel flags are in
+   `bootstrap api --help`) reaches the API over the tunnel and reports the
+   store locked. Then `bootstrap api init --key-file <file>` creates the
+   store and writes its key to `<file>`; keep that key, since every later
+   restart needs it (below, #197). Give the first
    boot a few minutes to pull the web image. With an SSH-enabled seed you
    can also watch the boot itself: `cloud-init status --wait` prints
    `status: done`.
@@ -336,8 +351,10 @@ Keep the modes: `0700` for the directory, `0600` for its files.
 
 ### After a reboot
 
-Once #197 lands, the web app's store is sealed after every restart, so each
-reboot needs the operator's `unlock` before the web app serves again. §27
+The web app's store is sealed after every restart (#197; until #726, only
+with `--image`, [above](#install-a-laptop)), so each reboot
+needs the operator's `bootstrap api unlock --key-file <file>` before the web
+app serves again. §27
 accepts the downtime, since nothing in the cluster depends on the web app,
 and the appliance reboots only when an OS upgrade requires it. In TPM mode
 (#509) the box unseals itself instead, and that issue's PCR choice decides
@@ -370,9 +387,9 @@ var here.
 | Network addressing in git (§28) | Rejected: the repo is assumed public | `CONFIG_REPO_PRIVATE` above |
 | Where state addressing comes from (§28) | Unset: no state addressing | `NETWORK_ADDRESSING_PATH` above; later the encrypted store (#514) |
 
-Settings that later issues add (#197's identity, #218's git credentials) each
-become a row in `deployconfig.Settings` and in [§ Settings](#settings), or a
-file under `secrets/`.
+Settings that later issues add (#218's git credentials) each become a row in
+`deployconfig.Settings` and in [§ Settings](#settings), or a file under
+`secrets/`.
 
 ## Where install media is built
 
