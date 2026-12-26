@@ -31,7 +31,7 @@ jobs:
           cache: true
       # The same golangci-lint as `make lint`: both read .golangci-lint-version
       # (#329), so CI doesn't float on the action's default of latest.
-      - uses: golangci/golangci-lint-action@v9.3.0
+      - uses: golangci/golangci-lint-action@v10.0.0
         with:
           version-file: .golangci-lint-version
       # shellcheck at the version in .shellcheck-version, over every tracked
